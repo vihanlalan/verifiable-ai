@@ -1,0 +1,23 @@
+# fedverify — Phase 1 Dependencies
+# Install in this order to avoid version conflicts
+
+# 1. PyTorch — visit https://pytorch.org/get-started/locally/ for your exact command
+#    CPU:   pip install torch torchvision torchaudio
+#    CUDA:  pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
+
+# 2. PyTorch Geometric
+torch-geometric
+
+# 3. PyG sparse dependencies — MUST match your torch + CUDA version
+#    Find your wheel at: https://data.pyg.org/whl/
+#    Example (torch 2.0, CPU):
+#    pip install pyg_lib torch_scatter torch_sparse torch_cluster torch_spline_conv \
+#        -f https://data.pyg.org/whl/torch-2.0.0+cpu.html
+
+# 4. OGB
+ogb
+
+# 5. Standard
+numpy
+tqdm
+Flask>=2.0

@@ -1,0 +1,251 @@
+"""
+fedverify/core/attackers.py
+
+MaliciousClient — a poisoning adversary for federated learning.
+
+Subclasses FederatedClient and injects a targeted label-flipping
+attack before each local training round. The server sees the same
+return dict shape as any honest client, so the attack is invisible
+at the protocol level.
+
+Attack strategies:
+  1. Label Flipping  : deterministic pairwise label swaps
+  2. Scaling         : optional amplification of the poisoned update
+                       to overwhelm honest contributions during averaging
+
+References:
+  - Bagdasaryan et al., "How to Backdoor Federated Learning", 2020
+  - Fang et al., "Local Model Poisoning Attacks to Byzantine-Robust FL", 2020
+"""
+
+import torch
+import time
+import copy
+from typing import Any, Dict, Optional, Callable, List
+from torch.utils.data import DataLoader, Dataset
+
+from .client import FederatedClient
+from .model_registry import FederatedModel
+from fedverify.security.zkp_prover import SumCheckProver, GradientProof
+
+
+# ------------------------------------------------------------------
+# Label-Flipping Dataset Wrapper
+# ------------------------------------------------------------------
+
+class _LabelFlipDataset(Dataset):
+    """
+    Wraps an existing dataset and applies a label mapping function
+    to every target before returning it.
+
+    The underlying data (images, features) is untouched —
+    only the labels are corrupted.
+    """
+
+    def __init__(self, base_dataset: Dataset, flip_fn: Callable[[int], int]):
+        self.base_dataset = base_dataset
+        self.flip_fn      = flip_fn
+
+    def __len__(self):
+        return len(self.base_dataset)
+
+    def __getitem__(self, idx):
+        data, target = self.base_dataset[idx]
+        return data, self.flip_fn(target)
+
+
+# ------------------------------------------------------------------
+# Default Flip Maps
+# ------------------------------------------------------------------
+
+def pairwise_flip(label: int) -> int:
+    """
+    Deterministic pairwise flip for 10-class problems (MNIST, CIFAR-10).
+    Swaps: 0↔9, 1↔8, 2↔7, 3↔6, 4↔5
+
+    This is a strong targeted attack — every class is mapped to
+    a semantically distant counterpart.
+    """
+    flip_map = {0: 9, 9: 0, 1: 8, 8: 1, 2: 7, 7: 2, 3: 6, 6: 3, 4: 5, 5: 4}
+    return flip_map.get(label, label)
+
+
+def random_flip(label: int, num_classes: int = 10) -> int:
+    """Maps every label to a random different class."""
+    import random
+    candidates = [c for c in range(num_classes) if c != label]
+    return random.choice(candidates)
+
+
+# ------------------------------------------------------------------
+# MaliciousClient
+# ------------------------------------------------------------------
+
+class MaliciousClient(FederatedClient):
+    """
+    A poisoning adversary disguised as a normal federated participant.
+
+    Inherits the full FederatedClient protocol but poisons labels
+    before training and optionally scales the resulting update
+    to amplify its influence on the global model.
+
+    The server cannot distinguish this client from honest ones
+    at the protocol level — the return dict has identical structure.
+    Phase 2's SpectralFilter detects it in the weight space.
+    """
+
+    def __init__(
+        self,
+        client_id: int,
+        dataloader: DataLoader,
+        fed_model: FederatedModel,
+        flip_fn: Callable[[int], int] = None,
+        scale_factor: float = 1.0,
+        attack_name: str = "label_flip",
+        enable_zkp: bool = True,
+    ):
+        """
+        Args:
+            client_id    : unique identifier (same as FederatedClient)
+            dataloader   : original (clean) data loader
+            fed_model    : a FederatedModel instance
+            flip_fn      : callable(label: int) -> int, the label corruption function
+                           Defaults to pairwise_flip (0↔9, 1↔8, ...)
+            scale_factor : multiplier on the poisoned update delta.
+                           1.0 = no scaling, >1.0 = amplified attack.
+                           Applied as: poisoned_weights = global + scale * (poisoned - global)
+            attack_name  : human-readable attack name for logging
+            enable_zkp   : if True, generate a (forged) SumCheckGKR proof.
+                           The proof will be invalid because it reflects
+                           poisoned computation — this is the detection vector.
+        """
+        super().__init__(client_id, dataloader, fed_model, enable_zkp=False)
+        self.flip_fn      = flip_fn or pairwise_flip
+        self.scale_factor = scale_factor
+        self.attack_name  = attack_name
+        self.enable_zkp   = enable_zkp
+        self._zkp_prover  = SumCheckProver(trace_dimensions=64) if enable_zkp else None
+
+        # Build a poisoned dataloader by wrapping the underlying dataset
+        self._poisoned_loader = self._build_poisoned_loader(dataloader)
+
+    def _build_poisoned_loader(self, original_loader: DataLoader) -> DataLoader:
+        """
+        Creates a new DataLoader with the same configuration as the original,
+        but wrapping the dataset with label flipping.
+        """
+        poisoned_dataset = _LabelFlipDataset(
+            base_dataset = original_loader.dataset,
+            flip_fn      = self.flip_fn,
+        )
+        return DataLoader(
+            poisoned_dataset,
+            batch_size  = original_loader.batch_size,
+            shuffle     = True,
+            num_workers = original_loader.num_workers,
+            pin_memory  = original_loader.pin_memory,
+        )
+
+    def train(
+        self,
+        global_weights: Dict[str, torch.Tensor],
+        local_epochs: int = 1,
+        lr: float = 0.01,
+    ) -> Dict:
+        """
+        Poisoned training round.
+
+        Steps:
+          1. Load global weights (same as honest client)
+          2. Train on POISONED data (flipped labels)
+          3. Optionally scale the update to amplify the attack
+          4. Generate a FORGED ZK proof (Phase 3)
+             The proof is mathematically valid in structure but
+             reflects the corrupted computation trace, so it will
+             fail the verifier's consistency check.
+          5. Return the poisoned update (same dict format)
+        """
+        # Snapshot global weights for ZKP
+        pre_train_weights = copy.deepcopy(global_weights)
+
+        # Load global weights into local model
+        self.fed_model.set_weights(global_weights)
+
+        # Train on poisoned data
+        start = time.time()
+        poisoned_weights = self.fed_model.train_round(
+            dataloader = self._poisoned_loader,
+            epochs     = local_epochs,
+            lr         = lr,
+        )
+        elapsed = time.time() - start
+
+        # Optional: scale the poisoned update to amplify the attack
+        if self.scale_factor != 1.0:
+            poisoned_weights = self._scale_update(
+                global_weights, poisoned_weights, self.scale_factor
+            )
+
+        num_samples = self._count_samples()
+
+        result = {
+            "client_id"   : self.client_id,
+            "weights"     : poisoned_weights,
+            "num_samples" : num_samples,
+            "train_time_s": round(elapsed, 3),
+        }
+
+        # Phase 3: Generate a forged ZK proof from the poisoned computation
+        # This proof will fail verification because the computation trace
+        # is derived from corrupted gradients, making it inconsistent
+        # with what an honest computation would produce.
+        if self._zkp_prover is not None:
+            forged_proof = self._zkp_prover.generate_proof(
+                initial_weights = pre_train_weights,
+                final_weights   = poisoned_weights,
+            )
+            # Tamper with the proof to simulate a smart attacker who
+            # tries to make the proof look valid but can't perfectly
+            # forge the computation hash (would need the real data)
+            forged_proof = self._tamper_proof(forged_proof)
+            result["zk_proof"] = forged_proof
+
+        return result
+
+    @staticmethod
+    def _scale_update(
+        global_w: Dict[str, torch.Tensor],
+        local_w: Dict[str, torch.Tensor],
+        scale: float,
+    ) -> Dict[str, torch.Tensor]:
+        """
+        Scales the update delta:
+            scaled = global + scale * (local - global)
+
+        When scale > 1, this amplifies the poisoned gradient direction,
+        making the attack more aggressive during averaging.
+        """
+        scaled = {}
+        for key in global_w:
+            delta = local_w[key].float() - global_w[key].float()
+            scaled[key] = global_w[key].float() + scale * delta
+        return scaled
+
+    @staticmethod
+    def _tamper_proof(proof: GradientProof) -> GradientProof:
+        """
+        Simulates a smart attacker attempting to forge a valid proof.
+
+        The attacker can produce a structurally valid proof (correct
+        number of rounds, polynomials, etc.) but cannot forge the
+        algebraic consistency because they don't have the real
+        computation trace from honest data.
+
+        We tamper with the claimed_sum to simulate this — the proof
+        structure looks right but the numbers don't add up.
+        """
+        import random
+        # Corrupt the claimed sum — this breaks the SumCheck invariant
+        # g_1(0) + g_1(1) will no longer equal claimed_sum
+        proof.claimed_sum *= (1.0 + random.uniform(0.05, 0.15))
+        return proof
