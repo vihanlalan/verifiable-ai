@@ -12,6 +12,10 @@ env/
 # Checkpoints / large artifacts
 /checkpoints/
 
+# Raw dataset folders (keep large files out of git)
+/data/MNIST/raw/
+/data/ogbn_arxiv/raw/
+
 # Jupyter
 .ipynb_checkpoints
 
