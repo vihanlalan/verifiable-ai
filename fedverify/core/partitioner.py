@@ -1,7 +1,7 @@
 """
 fedverify/core/partitioner.py
 
-DataPartitioner — distributes any labeled dataset across federated clients.
+DataPartitioner -- distributes any labeled dataset across federated clients.
 
 Supports two strategies:
   1. IID (random split)       : unrealistic baseline, useful for sanity checks
@@ -197,7 +197,7 @@ class DataPartitioner:
 
     def _iid_split(self, labels: np.ndarray) -> List[np.ndarray]:
         """
-        IID random split — equal-size random partitions.
+        IID random split -- equal-size random partitions.
         Used as a baseline comparison against non-IID results.
         """
         np.random.seed(self.seed)
@@ -217,7 +217,7 @@ class DataPartitioner:
 
     def _print_summary(self, splits: List[np.ndarray], labels: np.ndarray):
         """Prints a per-client sample count summary."""
-        print(f"\n  DataPartitioner — strategy={self.strategy}"
+        print(f"\n  DataPartitioner -- strategy={self.strategy}"
               + (f", alpha={self.alpha}" if self.strategy == "dirichlet" else ""))
         print(f"  {'Client':<10} {'Samples':>10}")
         print("  " + "-" * 22)

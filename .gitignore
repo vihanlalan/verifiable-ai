@@ -1,28 +1,35 @@
-# Byte-compiled / cache
+# Python cache
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
 
-# Virtual environment
+# Virtual environments
 .venv/
 venv/
 ENV/
 env/
 
-# Checkpoints / large artifacts
-/checkpoints/
+# PyTorch model weights (large)
+*.pt
+*.pth
 
-# Raw dataset folders (keep large files out of git)
-/data/MNIST/raw/
-/data/ogbn_arxiv/raw/
+# EMNIST / MNIST raw download cache (large binary, not useful in git)
+/data/MNIST/
+/data/EMNIST/
+
+# ogbn-arxiv raw dataset
+/data/ogbn_arxiv/
 
 # Jupyter
-.ipynb_checkpoints
+.ipynb_checkpoints/
 
-# OS files
+# OS artefacts
 .DS_Store
 Thumbs.db
 
-# PyTorch
-*.pt
-*.pth
+# Editor
+.vscode/settings.json
+
+# Node
+node_modules/

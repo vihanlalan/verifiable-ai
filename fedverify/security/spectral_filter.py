@@ -1,7 +1,7 @@
 """
 fedverify/security/spectral_filter.py
 
-SVD-Based Spectral Defense — Phase 2 middleware for the federated pipeline.
+SVD-Based Spectral Defense -- Phase 2 middleware for the federated pipeline.
 
 This module implements the Layer 1 defense: detecting and filtering
 poisoning attacks by analyzing client weight updates in the spectral domain.
@@ -18,12 +18,12 @@ Theory:
   making them identifiable via a robust threshold.
 
 Algorithm:
-  1. Compute update deltas: Δᵢ = wᵢ_local − w_global  (flat vectors)
-  2. Stack into matrix U ∈ R^{N×D}
-  3. Center: U_c = U − mean(U)
-  4. SVD → top-1 right singular vector v₁
-  5. Score each client: sᵢ = |Δᵢ_centered · v₁|
-  6. Threshold: median(s) + k × MAD(s)  (robust to outlier pollution)
+  1. Compute update deltas: delta? = w?_local ? w_global  (flat vectors)
+  2. Stack into matrix U ? R^{NxD}
+  3. Center: U_c = U ? mean(U)
+  4. SVD ? top-1 right singular vector v1
+  5. Score each client: s? = |delta?_centered ? v1|
+  6. Threshold: median(s) + k x MAD(s)  (robust to outlier pollution)
   7. Drop clients exceeding threshold
   8. Pass survivors to weighted_fedavg
 
@@ -46,7 +46,7 @@ class SpectralFilter:
     Spectral anomaly detector that wraps a base aggregation function.
 
     Acts as middleware in the federated pipeline:
-        client updates → SpectralFilter → weighted_fedavg → aggregated weights
+        client updates ? SpectralFilter ? weighted_fedavg ? aggregated weights
 
     Usage:
         spectral_fn = SpectralFilter(
@@ -58,7 +58,7 @@ class SpectralFilter:
             aggregation_fn = spectral_fn,
         )
 
-    The server itself is unchanged — the defense is injected, not embedded.
+    The server itself is unchanged -- the defense is injected, not embedded.
     """
 
     def __init__(
@@ -71,7 +71,7 @@ class SpectralFilter:
         """
         Args:
             base_aggregation_fn : downstream aggregator (default: weighted_fedavg)
-            sensitivity         : k in threshold = median + k × MAD.
+            sensitivity         : k in threshold = median + k x MAD.
                                   Lower = more aggressive filtering.
                                   2.0 is a good default for moderate attacks.
             min_clients         : minimum number of clients that must survive
@@ -84,6 +84,8 @@ class SpectralFilter:
         self.min_clients  = min_clients
         self.verbose      = verbose
         self.round_num    = 0
+        self.last_flagged_ids = []
+        self.last_scores = None
 
     def __call__(
         self,
@@ -102,13 +104,15 @@ class SpectralFilter:
             with poisoned clients removed.
         """
         self.round_num += 1
+        self.last_flagged_ids = []
+        self.last_scores = None
         n_clients = len(updates)
 
         if n_clients <= self.min_clients:
             # Not enough clients to meaningfully filter
             if self.verbose:
                 print(f"  [SpectralFilter R{self.round_num}] "
-                      f"Only {n_clients} clients — skipping filter")
+                      f"Only {n_clients} clients -- skipping filter")
             return self.base_fn(updates, global_model)
 
         # ----------------------------------------------------------
@@ -122,7 +126,7 @@ class SpectralFilter:
             delta = local_flat - global_flat
             deltas.append(delta)
 
-        # Stack into N × D matrix
+        # Stack into N x D matrix
         delta_matrix = torch.stack(deltas)  # shape: (N, D)
 
         # ----------------------------------------------------------
@@ -132,17 +136,17 @@ class SpectralFilter:
         centered = delta_matrix - mean_delta
 
         # ----------------------------------------------------------
-        # Step 3: SVD — extract top principal direction
+        # Step 3: SVD -- extract top principal direction
         # ----------------------------------------------------------
         # For N << D (typical: 5 clients, millions of params),
-        # compute SVD on the N×N gram matrix for efficiency
+        # compute SVD on the NxN gram matrix for efficiency
         try:
             U, S, Vt = torch.linalg.svd(centered, full_matrices=False)
             top_eigenvector = Vt[0]  # top-1 right singular vector
         except Exception as e:
             if self.verbose:
                 print(f"  [SpectralFilter R{self.round_num}] "
-                      f"SVD failed ({e}) — skipping filter")
+                      f"SVD failed ({e}) -- skipping filter")
             return self.base_fn(updates, global_model)
 
         # ----------------------------------------------------------
@@ -151,7 +155,7 @@ class SpectralFilter:
         scores = torch.abs(centered @ top_eigenvector)  # shape: (N,)
 
         # ----------------------------------------------------------
-        # Step 5: Robust dynamic threshold (median + k × MAD)
+        # Step 5: Robust dynamic threshold (median + k x MAD)
         # ----------------------------------------------------------
         median_score = torch.median(scores)
         mad = torch.median(torch.abs(scores - median_score))
@@ -160,7 +164,7 @@ class SpectralFilter:
         threshold = median_score + self.sensitivity * mad_scaled
 
         # ----------------------------------------------------------
-        # Step 6: Filter — identify and drop anomalous clients
+        # Step 6: Filter -- identify and drop anomalous clients
         # ----------------------------------------------------------
         flagged_ids = []
         safe_updates = []
@@ -176,8 +180,13 @@ class SpectralFilter:
             if self.verbose:
                 print(f"  [SpectralFilter R{self.round_num}] "
                       f"Would drop too many clients ({len(flagged_ids)}/{n_clients}) "
-                      f"— skipping filter (fail-safe)")
+                      f"-- skipping filter (fail-safe)")
+            self.last_flagged_ids = flagged_ids
+            self.last_scores = scores.detach().cpu()
             return self.base_fn(updates, global_model)
+
+        self.last_flagged_ids = flagged_ids
+        self.last_scores = scores.detach().cpu()
 
         # ----------------------------------------------------------
         # Step 7: Log and hand off to base aggregator
@@ -207,22 +216,22 @@ class SpectralFilter:
         updates: List[Dict],
     ):
         """Pretty-prints the per-round filtering decision."""
-        print(f"\n  ┌─ SpectralFilter — Round {self.round_num} ──────────────────")
-        print(f"  │  Threshold : {threshold:.4f}")
-        print(f"  │  {'Client':<10} {'Score':<12} {'Status':<10}")
-        print(f"  │  {'─'*32}")
+        print(f"\n  +- SpectralFilter -- Round {self.round_num} ------------------")
+        print(f"  |  Threshold : {threshold:.4f}")
+        print(f"  |  {'Client':<10} {'Score':<12} {'Status':<10}")
+        print(f"  |  {'-'*32}")
         for i, update in enumerate(updates):
             cid    = update["client_id"]
             score  = scores[i].item()
-            status = "✗ DROPPED" if cid in flagged_ids else "✓ passed"
-            print(f"  │  {cid:<10} {score:<12.4f} {status}")
+            status = "FAIL DROPPED" if cid in flagged_ids else "OK passed"
+            print(f"  |  {cid:<10} {score:<12.4f} {status}")
         if flagged_ids:
-            print(f"  │  Flagged clients: {flagged_ids}")
+            print(f"  |  Flagged clients: {flagged_ids}")
         else:
-            print(f"  │  All clients passed")
-        print(f"  └────────────────────────────────────────────\n")
+            print(f"  |  All clients passed")
+        print(f"  +--------------------------------------------\n")
 
     @property
     def __name__(self):
         """Allows FederatedServer to print the aggregation function name."""
-        return f"SpectralFilter(k={self.sensitivity}) → {self.base_fn.__name__}"
+        return f"SpectralFilter(k={self.sensitivity}) ? {self.base_fn.__name__}"

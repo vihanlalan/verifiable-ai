@@ -1,7 +1,7 @@
 """
 fedverify/security/traceability.py
 
-Dual-Layer Traceability Protocol — Phase 5 compiler audit system.
+Dual-Layer Traceability Protocol -- Phase 5 compiler audit system.
 
 Guarantees that the FedVerifyJudge smart contract has not been
 compromised by compiler bugs (semantic gaps) during compilation
@@ -9,20 +9,20 @@ from Solidity source to EVM bytecode.
 
 The protocol creates a cryptographic audit trail with two layers:
 
-  Frontend Mapping (AST → IR):
+  Frontend Mapping (AST ? IR):
     Parses the Solidity source code into an Abstract Syntax Tree,
     extracts all security-critical constructs (require statements,
     modifiers, state mutations, events), and maps each to a
     simulated LLVM Intermediate Representation instruction.
 
-  Backend Mapping (IR → EVM Bytecode):
+  Backend Mapping (IR ? EVM Bytecode):
     Tracks how each IR instruction maps to EVM opcodes and their
     byte offsets in the final deployed bytecode. This catches
     compiler optimizations that might silently remove or reorder
     security checks.
 
 The output is a cryptographic audit table where each row chains:
-    Source Line → AST Node → IR Instruction → EVM Opcode → Bytecode Offset
+    Source Line ? AST Node ? IR Instruction ? EVM Opcode ? Bytecode Offset
     with SHA-256 hashes at each transition, proving the deployed code
     perfectly matches the original security intent.
 
@@ -130,7 +130,7 @@ class BytecodeMapping:
 
 
 # ------------------------------------------------------------------
-# Frontend Mapping: Solidity Source → AST → IR
+# Frontend Mapping: Solidity Source ? AST ? IR
 # ------------------------------------------------------------------
 
 class SolidityASTParser:
@@ -233,7 +233,7 @@ class SolidityASTParser:
 
 
 # ------------------------------------------------------------------
-# AST → IR Mapping
+# AST ? IR Mapping
 # ------------------------------------------------------------------
 
 class ASTtoIRMapper:
@@ -241,11 +241,11 @@ class ASTtoIRMapper:
     Maps security-critical AST nodes to simulated LLVM IR instructions.
 
     Each Solidity construct maps to specific IR patterns:
-      require(cond)     → icmp + br (conditional branch to revert)
-      emit Event(...)   → call @__log_event
-      mapping[k] = v    → call @__sstore
-      .transfer(amt)    → call @__send_value
-      state = value     → store
+      require(cond)     ? icmp + br (conditional branch to revert)
+      emit Event(...)   ? call @__log_event
+      mapping[k] = v    ? call @__sstore
+      .transfer(amt)    ? call @__send_value
+      state = value     ? store
     """
 
     IR_TEMPLATES = {
@@ -290,7 +290,7 @@ class ASTtoIRMapper:
 
 
 # ------------------------------------------------------------------
-# Backend Mapping: IR → EVM Bytecode
+# Backend Mapping: IR ? EVM Bytecode
 # ------------------------------------------------------------------
 
 class IRtoBytecodeMapper:
@@ -298,13 +298,13 @@ class IRtoBytecodeMapper:
     Maps simulated IR instructions to EVM opcodes and tracks
     dynamic memory offsets in the final bytecode.
 
-    This is the critical layer that catches compiler bugs —
+    This is the critical layer that catches compiler bugs --
     if an optimization pass silently removes a security check
     (e.g., inlining a modifier and dropping the require),
     the bytecode mapping will show a gap.
     """
 
-    # IR opcode → EVM opcode mapping
+    # IR opcode ? EVM opcode mapping
     EVM_MAPPING = {
         "icmp eq": (EVMOpcode.JUMPI, 3),         # Conditional jump (check + revert)
         "call @__log": (EVMOpcode.LOG2, 5),      # Event emission with indexed params
@@ -343,7 +343,7 @@ class IRtoBytecodeMapper:
 
 
 # ------------------------------------------------------------------
-# Traceability Auditor — Main Entry Point
+# Traceability Auditor -- Main Entry Point
 # ------------------------------------------------------------------
 
 class TraceabilityAuditor:
@@ -374,9 +374,9 @@ class TraceabilityAuditor:
         Generates the full traceability audit table for a Solidity file.
 
         Pipeline:
-          1. Parse Solidity → AST nodes (security constructs)
-          2. Map AST → IR instructions (frontend mapping)
-          3. Map IR → EVM bytecode offsets (backend mapping)
+          1. Parse Solidity ? AST nodes (security constructs)
+          2. Map AST ? IR instructions (frontend mapping)
+          3. Map IR ? EVM bytecode offsets (backend mapping)
           4. Compute cryptographic hashes at each transition
           5. Verify integrity of the full chain
 
@@ -387,22 +387,22 @@ class TraceabilityAuditor:
             List of BytecodeMapping records (the audit table)
         """
         if self.verbose:
-            print(f"\n  ┌─ Traceability Protocol — Parsing {os.path.basename(sol_path)} ──────")
+            print(f"\n  +- Traceability Protocol -- Parsing {os.path.basename(sol_path)} ------")
 
         # Step 1: Parse Solidity AST
         ast_nodes = self.parser.parse(sol_path)
 
         if self.verbose:
-            print(f"  │  Found {len(ast_nodes)} security-critical constructs")
+            print(f"  |  Found {len(ast_nodes)} security-critical constructs")
 
         # Steps 2-4: Map through the full pipeline
         audit_table = []
 
         for node in ast_nodes:
-            # Frontend: AST → IR
+            # Frontend: AST ? IR
             ir = self.ast_to_ir.map_node(node)
 
-            # Backend: IR → EVM bytecode
+            # Backend: IR ? EVM bytecode
             evm_op, offset = self.ir_to_bytecode.map_instruction(ir)
 
             # Compute frontend hash: H(AST || IR)
@@ -440,8 +440,8 @@ class TraceabilityAuditor:
             audit_table.append(mapping)
 
         if self.verbose:
-            print(f"  │  Generated {len(audit_table)} audit entries")
-            print(f"  └────────────────────────────────────────────\n")
+            print(f"  |  Generated {len(audit_table)} audit entries")
+            print(f"  +--------------------------------------------\n")
 
         return audit_table
 
@@ -498,38 +498,38 @@ class TraceabilityAuditor:
         }
 
         if self.verbose:
-            status = "✓ PASSED" if result["is_valid"] else "✗ FAILED"
-            print(f"\n  ┌─ Traceability Integrity Check ──────────────────")
-            print(f"  │  Status    : {status}")
-            print(f"  │  Total     : {result['total']} entries")
-            print(f"  │  Verified  : {result['verified']}")
-            print(f"  │  Broken    : {result['broken']}")
+            status = "OK PASSED" if result["is_valid"] else "FAIL FAILED"
+            print(f"\n  +- Traceability Integrity Check ------------------")
+            print(f"  |  Status    : {status}")
+            print(f"  |  Total     : {result['total']} entries")
+            print(f"  |  Verified  : {result['verified']}")
+            print(f"  |  Broken    : {result['broken']}")
             if broken_details:
                 for d in broken_details:
-                    print(f"  │  ⚠ Line {d['source_line']}: {d['reason']}")
-            print(f"  └────────────────────────────────────────────\n")
+                    print(f"  |  WARN Line {d['source_line']}: {d['reason']}")
+            print(f"  +--------------------------------------------\n")
 
         return result
 
     def print_audit_table(self, audit_table: List[BytecodeMapping]) -> None:
         """Pretty-prints the audit table to console."""
-        print(f"\n  {'═' * 110}")
-        print(f"  DUAL-LAYER TRACEABILITY PROTOCOL — AUDIT TABLE")
-        print(f"  {'═' * 110}")
+        print(f"\n  {'=' * 110}")
+        print(f"  DUAL-LAYER TRACEABILITY PROTOCOL -- AUDIT TABLE")
+        print(f"  {'=' * 110}")
         print(f"  {'Line':<6} {'Construct':<18} {'Function':<20} "
               f"{'IR Opcode':<22} {'EVM Opcode':<12} {'Offset':<8} {'Status':<10}")
-        print(f"  {'─' * 110}")
+        print(f"  {'-' * 110}")
 
         for entry in audit_table:
-            status_icon = "✓" if entry.integrity_status == "VERIFIED" else "✗"
+            status_icon = "OK" if entry.integrity_status == "VERIFIED" else "FAIL"
             print(f"  {entry.source_line:<6} {entry.construct_type:<18} "
                   f"{entry.function_context:<20} {entry.ir_opcode:<22} "
                   f"{entry.evm_opcode:<12} {entry.bytecode_offset:<8} "
                   f"{status_icon} {entry.integrity_status:<10}")
 
-        print(f"  {'─' * 110}")
+        print(f"  {'-' * 110}")
         print(f"  Total entries: {len(audit_table)}")
-        print(f"  {'═' * 110}\n")
+        print(f"  {'=' * 110}\n")
 
     def to_dataframe(self, audit_table: List[BytecodeMapping]):
         """
@@ -538,7 +538,7 @@ class TraceabilityAuditor:
         Returns None if pandas is not installed.
         """
         if not HAS_PANDAS:
-            print("  [Traceability] pandas not installed — returning dict list")
+            print("  [Traceability] pandas not installed -- returning dict list")
             return [asdict(entry) for entry in audit_table]
 
         records = [asdict(entry) for entry in audit_table]

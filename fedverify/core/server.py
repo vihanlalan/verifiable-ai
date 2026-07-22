@@ -1,7 +1,7 @@
 """
 fedverify/core/server.py
 
-FederatedServer — coordinates the federated learning rounds.
+FederatedServer -- coordinates the federated learning rounds.
 
 Responsibilities:
   1. Maintain the global model
@@ -17,7 +17,7 @@ The aggregation pipeline is explicitly pluggable:
   - Phase 3: ZKVerifier -> SpectralFilter -> FedAvg
 
 This design means Phases 2 and 3 inject their components
-without touching any server logic — they simply pass a
+without touching any server logic -- they simply pass a
 different aggregation_fn at construction time.
 """
 
@@ -77,7 +77,7 @@ class FederatedServer:
     """
     Orchestrates the federated learning process across all rounds.
 
-    The server is entirely model-agnostic — it interacts with the
+    The server is entirely model-agnostic -- it interacts with the
     global model only through the FederatedModel interface.
     """
 
@@ -215,7 +215,7 @@ class FederatedServer:
 
     def _print_header(self, rounds, epochs, lr):
         print("\n" + "=" * 65)
-        print("  FedVerify — Federated Training")
+        print("  FedVerify -- Federated Training")
         print("=" * 65)
         print(f"  Clients        : {len(self.clients)}")
         print(f"  Global Rounds  : {rounds}")

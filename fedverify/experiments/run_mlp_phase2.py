@@ -1,12 +1,12 @@
 """
 fedverify/experiments/run_mlp_phase2.py
 
-Phase 2 Validation — Three-Scenario Comparison on MNIST
+Phase 2 Validation -- Three-Scenario Comparison on MNIST
 
 Runs the same federated harness in three configurations to demonstrate:
   A) Baseline             : 5 honest clients, standard FedAvg
   B) Under Attack          : 4 honest + 1 malicious, standard FedAvg
-  C) With Spectral Defense : 4 honest + 1 malicious, SpectralFilter → FedAvg
+  C) With Spectral Defense : 4 honest + 1 malicious, SpectralFilter ? FedAvg
 
 The experiment proves:
   - (B) shows the vulnerability of naive FedAvg to poisoning
@@ -26,9 +26,9 @@ from fedverify.models import MLPModel
 from fedverify.security import SpectralFilter
 from fedverify.core.server import weighted_fedavg
 
-# ──────────────────────────────────────────────
+# ----------------------------------------------
 # Configuration
-# ──────────────────────────────────────────────
+# ----------------------------------------------
 CONFIG = {
     "num_clients"    : 5,
     "global_rounds"  : 10,
@@ -82,10 +82,10 @@ def make_global_model(device):
 
 
 def run_scenario_a(client_loaders, eval_loader, device):
-    """Scenario A: Baseline — all honest clients."""
-    print("\n" + "█" * 65)
-    print("  SCENARIO A — Baseline (5 honest clients, standard FedAvg)")
-    print("█" * 65)
+    """Scenario A: Baseline -- all honest clients."""
+    print("\n" + "#" * 65)
+    print("  SCENARIO A -- Baseline (5 honest clients, standard FedAvg)")
+    print("#" * 65)
 
     global_model = make_global_model(device)
     clients = []
@@ -113,10 +113,10 @@ def run_scenario_a(client_loaders, eval_loader, device):
 
 
 def run_scenario_b(client_loaders, eval_loader, device):
-    """Scenario B: Under Attack — 4 honest + 1 malicious, no defense."""
-    print("\n" + "█" * 65)
-    print("  SCENARIO B — Under Attack (1 malicious, NO defense)")
-    print("█" * 65)
+    """Scenario B: Under Attack -- 4 honest + 1 malicious, no defense."""
+    print("\n" + "#" * 65)
+    print("  SCENARIO B -- Under Attack (1 malicious, NO defense)")
+    print("#" * 65)
 
     global_model = make_global_model(device)
     mal_id = CONFIG["malicious_id"]
@@ -133,7 +133,7 @@ def run_scenario_b(client_loaders, eval_loader, device):
                 flip_fn      = pairwise_flip,
                 scale_factor = CONFIG["scale_factor"],
             ))
-            print(f"  ⚠ Client {i} is MALICIOUS (label-flip attack)")
+            print(f"  WARN Client {i} is MALICIOUS (label-flip attack)")
         else:
             clients.append(FederatedClient(
                 client_id  = i,
@@ -157,10 +157,10 @@ def run_scenario_b(client_loaders, eval_loader, device):
 
 
 def run_scenario_c(client_loaders, eval_loader, device):
-    """Scenario C: Attack + Defense — SpectralFilter catches the malicious client."""
-    print("\n" + "█" * 65)
-    print("  SCENARIO C — Attack + Spectral Defense")
-    print("█" * 65)
+    """Scenario C: Attack + Defense -- SpectralFilter catches the malicious client."""
+    print("\n" + "#" * 65)
+    print("  SCENARIO C -- Attack + Spectral Defense")
+    print("#" * 65)
 
     global_model = make_global_model(device)
     mal_id = CONFIG["malicious_id"]
@@ -176,7 +176,7 @@ def run_scenario_c(client_loaders, eval_loader, device):
                 flip_fn      = pairwise_flip,
                 scale_factor = CONFIG["scale_factor"],
             ))
-            print(f"  ⚠ Client {i} is MALICIOUS (label-flip attack)")
+            print(f"  WARN Client {i} is MALICIOUS (label-flip attack)")
         else:
             clients.append(FederatedClient(
                 client_id  = i,
@@ -184,7 +184,7 @@ def run_scenario_c(client_loaders, eval_loader, device):
                 fed_model  = client_model,
             ))
 
-    # Inject the spectral filter — one-line change from Scenario B
+    # Inject the spectral filter -- one-line change from Scenario B
     spectral_fn = SpectralFilter(
         base_aggregation_fn = weighted_fedavg,
         sensitivity         = CONFIG["spectral_k"],
@@ -194,7 +194,7 @@ def run_scenario_c(client_loaders, eval_loader, device):
         global_model    = global_model,
         clients         = clients,
         eval_dataloader = eval_loader,
-        aggregation_fn  = spectral_fn,   # ← the defense
+        aggregation_fn  = spectral_fn,   # ? the defense
         checkpoint_dir  = "./checkpoints/mlp_phase2/scenario_c",
     )
 
@@ -216,29 +216,29 @@ def print_comparison(hist_a, hist_b, hist_c):
     final_b = hist_b[-1]["eval"]["accuracy"]
     final_c = hist_c[-1]["eval"]["accuracy"]
 
-    print("\n" + "═" * 65)
-    print("  PHASE 2 VALIDATION — RESULTS COMPARISON")
-    print("═" * 65)
+    print("\n" + "=" * 65)
+    print("  PHASE 2 VALIDATION -- RESULTS COMPARISON")
+    print("=" * 65)
     print(f"  {'Scenario':<35} {'Best Acc':<12} {'Final Acc':<12}")
-    print("  " + "─" * 59)
-    print(f"  {'A — Baseline (all honest)':<35} {best_a['eval']['accuracy']:<12.4f} {final_a:<12.4f}")
-    print(f"  {'B — Under Attack (no defense)':<35} {best_b['eval']['accuracy']:<12.4f} {final_b:<12.4f}")
-    print(f"  {'C — Attack + Spectral Defense':<35} {best_c['eval']['accuracy']:<12.4f} {final_c:<12.4f}")
-    print("  " + "─" * 59)
+    print("  " + "-" * 59)
+    print(f"  {'A -- Baseline (all honest)':<35} {best_a['eval']['accuracy']:<12.4f} {final_a:<12.4f}")
+    print(f"  {'B -- Under Attack (no defense)':<35} {best_b['eval']['accuracy']:<12.4f} {final_b:<12.4f}")
+    print(f"  {'C -- Attack + Spectral Defense':<35} {best_c['eval']['accuracy']:<12.4f} {final_c:<12.4f}")
+    print("  " + "-" * 59)
 
     # Compute degradation
     degradation_b = final_a - final_b
     recovery_c    = final_c - final_b
 
-    print(f"\n  Attack impact (A→B)   : {degradation_b:+.4f} accuracy")
-    print(f"  Defense recovery (B→C): {recovery_c:+.4f} accuracy")
+    print(f"\n  Attack impact (A?B)   : {degradation_b:+.4f} accuracy")
+    print(f"  Defense recovery (B?C): {recovery_c:+.4f} accuracy")
 
     if final_c >= 0.94:
-        print("\n  ✓ PHASE 2 VALIDATED — Spectral filter successfully neutralized the attack")
+        print("\n  OK PHASE 2 VALIDATED -- Spectral filter successfully neutralized the attack")
     else:
-        print("\n  ⚠ Defense partially effective — consider tuning sensitivity parameter")
+        print("\n  WARN Defense partially effective -- consider tuning sensitivity parameter")
 
-    print("═" * 65 + "\n")
+    print("=" * 65 + "\n")
 
 
 def main():

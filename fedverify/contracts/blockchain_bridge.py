@@ -12,7 +12,7 @@ This module simulates:
   2. ZK-proof hash verification via Merkle proofs
   3. Spectral threshold enforcement
   4. Client slashing (stake confiscation + ban)
-  5. Blockchain Model Lineage Protocol (BMLP) — immutable model
+  5. Blockchain Model Lineage Protocol (BMLP) -- immutable model
      version history with Merkle root commitments
 
 In production, this bridge would be replaced by Web3.py calls
@@ -171,7 +171,7 @@ def compute_proof_merkle_root(proof_hashes: List[str]) -> str:
 
 
 # ------------------------------------------------------------------
-# BlockchainBridge — Python simulation of Verifier.sol
+# BlockchainBridge -- Python simulation of Verifier.sol
 # ------------------------------------------------------------------
 
 class BlockchainBridge:
@@ -185,7 +185,7 @@ class BlockchainBridge:
       - Spectral threshold enforcement
       - BMLP immutable model lineage
 
-    This is a faithful simulation — the same logic that runs in the
+    This is a faithful simulation -- the same logic that runs in the
     Solidity contract runs here, enabling full pipeline testing
     without deploying to a blockchain.
 
@@ -340,7 +340,7 @@ class BlockchainBridge:
         return sub
 
     # ------------------------------------------------------------------
-    # BMLP — Model Lineage Commitment
+    # BMLP -- Model Lineage Commitment
     # ------------------------------------------------------------------
 
     def commit_model(
@@ -393,13 +393,13 @@ class BlockchainBridge:
         self.model_lineage.append(commit)
 
         if self.verbose:
-            print(f"\n  ┌─ BMLP Model Commit — Round {round_num} ──────────────────")
-            print(f"  │  Merkle Root  : {merkle_root[:16]}...")
-            print(f"  │  Accuracy     : {accuracy:.4f}")
-            print(f"  │  Clients      : {num_clients}")
-            print(f"  │  Chain Link   : {prev_hash[:16]}... → {commit.commit_hash[:16]}...")
-            print(f"  │  Lineage Size : {len(self.model_lineage)} commits")
-            print(f"  └────────────────────────────────────────────\n")
+            print(f"\n  +- BMLP Model Commit -- Round {round_num} ------------------")
+            print(f"  |  Merkle Root  : {merkle_root[:16]}...")
+            print(f"  |  Accuracy     : {accuracy:.4f}")
+            print(f"  |  Clients      : {num_clients}")
+            print(f"  |  Chain Link   : {prev_hash[:16]}... ? {commit.commit_hash[:16]}...")
+            print(f"  |  Lineage Size : {len(self.model_lineage)} commits")
+            print(f"  +--------------------------------------------\n")
 
         return commit
 
@@ -409,7 +409,7 @@ class BlockchainBridge:
 
     def slash_client(self, client_id: int, reason: str = "malicious_behavior") -> bool:
         """
-        Slash a malicious client — confiscate stake and ban.
+        Slash a malicious client -- confiscate stake and ban.
 
         Args:
             client_id : client to slash
@@ -432,8 +432,8 @@ class BlockchainBridge:
         self.total_slashes += 1
 
         if self.verbose:
-            print(f"  [BMLP] ⚠ CLIENT {client_id} SLASHED — "
-                  f"stake {slashed_stake} ETH confiscated — reason: {reason}")
+            print(f"  [BMLP] WARN CLIENT {client_id} SLASHED -- "
+                  f"stake {slashed_stake} ETH confiscated -- reason: {reason}")
 
         return True
 
@@ -464,12 +464,12 @@ class BlockchainBridge:
             actual = self.model_lineage[i].previous_commit_hash
             if expected != actual:
                 if self.verbose:
-                    print(f"  [BMLP] ✗ Chain broken at commit {i}: "
+                    print(f"  [BMLP] FAIL Chain broken at commit {i}: "
                           f"expected {expected[:16]}..., got {actual[:16]}...")
                 return False
 
         if self.verbose:
-            print(f"  [BMLP] ✓ Lineage integrity verified — "
+            print(f"  [BMLP] OK Lineage integrity verified -- "
                   f"{len(self.model_lineage)} commits, chain intact")
 
         return True
@@ -502,20 +502,20 @@ class BlockchainBridge:
 
     def print_lineage_summary(self) -> None:
         """Pretty-prints the full model lineage."""
-        print(f"\n  {'═' * 65}")
+        print(f"\n  {'=' * 65}")
         print(f"  BLOCKCHAIN MODEL LINEAGE PROTOCOL (BMLP)")
-        print(f"  {'═' * 65}")
+        print(f"  {'=' * 65}")
         print(f"  {'Round':<8} {'Accuracy':<12} {'Clients':<10} {'Merkle Root':<20} {'Chain Link':<20}")
-        print(f"  {'─' * 65}")
+        print(f"  {'-' * 65}")
 
         for commit in self.model_lineage:
             print(f"  {commit.round:<8} {commit.accuracy:<12.4f} "
                   f"{commit.num_clients:<10} {commit.merkle_root[:16]:<20} "
                   f"{commit.commit_hash[:16]:<20}")
 
-        print(f"  {'─' * 65}")
+        print(f"  {'-' * 65}")
         print(f"  Total Commits: {len(self.model_lineage)}")
 
         # Verify chain integrity
         self.verify_lineage_integrity()
-        print(f"  {'═' * 65}\n")
+        print(f"  {'=' * 65}\n")

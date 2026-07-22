@@ -1,7 +1,7 @@
 """
 fedverify/core/attackers.py
 
-MaliciousClient — a poisoning adversary for federated learning.
+MaliciousClient -- a poisoning adversary for federated learning.
 
 Subclasses FederatedClient and injects a targeted label-flipping
 attack before each local training round. The server sees the same
@@ -38,7 +38,7 @@ class _LabelFlipDataset(Dataset):
     Wraps an existing dataset and applies a label mapping function
     to every target before returning it.
 
-    The underlying data (images, features) is untouched —
+    The underlying data (images, features) is untouched --
     only the labels are corrupted.
     """
 
@@ -61,9 +61,9 @@ class _LabelFlipDataset(Dataset):
 def pairwise_flip(label: int) -> int:
     """
     Deterministic pairwise flip for 10-class problems (MNIST, CIFAR-10).
-    Swaps: 0↔9, 1↔8, 2↔7, 3↔6, 4↔5
+    Swaps: 0?9, 1?8, 2?7, 3?6, 4?5
 
-    This is a strong targeted attack — every class is mapped to
+    This is a strong targeted attack -- every class is mapped to
     a semantically distant counterpart.
     """
     flip_map = {0: 9, 9: 0, 1: 8, 8: 1, 2: 7, 7: 2, 3: 6, 6: 3, 4: 5, 5: 4}
@@ -75,6 +75,14 @@ def random_flip(label: int, num_classes: int = 10) -> int:
     import random
     candidates = [c for c in range(num_classes) if c != label]
     return random.choice(candidates)
+
+
+def targeted_flip_factory(source_label: int, target_label: int):
+    """Returns a flip function that only maps a single source class to a target class."""
+    def _flip(label: int) -> int:
+        return target_label if int(label) == int(source_label) else int(label)
+
+    return _flip
 
 
 # ------------------------------------------------------------------
@@ -90,7 +98,7 @@ class MaliciousClient(FederatedClient):
     to amplify its influence on the global model.
 
     The server cannot distinguish this client from honest ones
-    at the protocol level — the return dict has identical structure.
+    at the protocol level -- the return dict has identical structure.
     Phase 2's SpectralFilter detects it in the weight space.
     """
 
@@ -101,6 +109,10 @@ class MaliciousClient(FederatedClient):
         fed_model: FederatedModel,
         flip_fn: Callable[[int], int] = None,
         scale_factor: float = 1.0,
+        boost_factor: float = 1.0,
+        attack_start_round: int = 1,
+        source_label: int = 7,
+        target_label: int = 1,
         attack_name: str = "label_flip",
         enable_zkp: bool = True,
     ):
@@ -110,18 +122,31 @@ class MaliciousClient(FederatedClient):
             dataloader   : original (clean) data loader
             fed_model    : a FederatedModel instance
             flip_fn      : callable(label: int) -> int, the label corruption function
-                           Defaults to pairwise_flip (0↔9, 1↔8, ...)
+                           Defaults to pairwise_flip (0?9, 1?8, ...)
             scale_factor : multiplier on the poisoned update delta.
                            1.0 = no scaling, >1.0 = amplified attack.
                            Applied as: poisoned_weights = global + scale * (poisoned - global)
+            boost_factor : extra multiplier applied to the final poisoned
+                           update before it is returned to the server.
+                           This is the model-replacement / gradient-boosting
+                           factor used in benchmark simulations.
+            attack_start_round : federated round at which the client starts
+                                 poisoning. Use >1 to simulate a sleeper
+                                 attacker who behaves honestly first.
+            source_label : source class for the backdoor trigger.
+            target_label : target class to force the model toward.
             attack_name  : human-readable attack name for logging
             enable_zkp   : if True, generate a (forged) SumCheckGKR proof.
                            The proof will be invalid because it reflects
-                           poisoned computation — this is the detection vector.
+                           poisoned computation -- this is the detection vector.
         """
         super().__init__(client_id, dataloader, fed_model, enable_zkp=False)
         self.flip_fn      = flip_fn or pairwise_flip
         self.scale_factor = scale_factor
+        self.boost_factor = boost_factor
+        self.attack_start_round = attack_start_round
+        self.source_label = int(source_label)
+        self.target_label = int(target_label)
         self.attack_name  = attack_name
         self.enable_zkp   = enable_zkp
         self._zkp_prover  = SumCheckProver(trace_dimensions=64) if enable_zkp else None
@@ -151,6 +176,7 @@ class MaliciousClient(FederatedClient):
         global_weights: Dict[str, torch.Tensor],
         local_epochs: int = 1,
         lr: float = 0.01,
+        round_num: Optional[int] = None,
     ) -> Dict:
         """
         Poisoned training round.
@@ -171,43 +197,57 @@ class MaliciousClient(FederatedClient):
         # Load global weights into local model
         self.fed_model.set_weights(global_weights)
 
-        # Train on poisoned data
+        # Sleeper attacker mode: remain honest until the attack round.
+        attack_active = round_num is None or round_num >= self.attack_start_round
+        training_loader = self._poisoned_loader if attack_active else self.dataloader
+
+        # Train on clean or poisoned data depending on the round
         start = time.time()
-        poisoned_weights = self.fed_model.train_round(
-            dataloader = self._poisoned_loader,
+        updated_weights = self.fed_model.train_round(
+            dataloader = training_loader,
             epochs     = local_epochs,
             lr         = lr,
         )
         elapsed = time.time() - start
 
-        # Optional: scale the poisoned update to amplify the attack
-        if self.scale_factor != 1.0:
-            poisoned_weights = self._scale_update(
-                global_weights, poisoned_weights, self.scale_factor
+        if attack_active:
+            # Optional: scale the poisoned update to amplify the attack
+            if self.scale_factor != 1.0:
+                updated_weights = self._scale_update(
+                    global_weights, updated_weights, self.scale_factor
+                )
+
+            # Targeted logit shift: manipulate only the final classification
+            # layer so the backdoor is strong while clean accuracy stays high.
+            updated_weights = self._apply_targeted_logit_shift(
+                global_weights=global_weights,
+                local_weights=updated_weights,
+                source_label=self.source_label,
+                target_label=self.target_label,
+                boost_factor=self.boost_factor,
             )
 
         num_samples = self._count_samples()
 
         result = {
             "client_id"   : self.client_id,
-            "weights"     : poisoned_weights,
+            "weights"     : updated_weights,
             "num_samples" : num_samples,
             "train_time_s": round(elapsed, 3),
         }
 
-        # Phase 3: Generate a forged ZK proof from the poisoned computation
-        # This proof will fail verification because the computation trace
-        # is derived from corrupted gradients, making it inconsistent
-        # with what an honest computation would produce.
+        # Phase 3: Generate a ZK proof. If attack_active is True, the proof
+        # is forged from poisoned computation and will fail verification.
         if self._zkp_prover is not None:
             forged_proof = self._zkp_prover.generate_proof(
                 initial_weights = pre_train_weights,
-                final_weights   = poisoned_weights,
+                final_weights   = updated_weights,
             )
-            # Tamper with the proof to simulate a smart attacker who
-            # tries to make the proof look valid but can't perfectly
-            # forge the computation hash (would need the real data)
-            forged_proof = self._tamper_proof(forged_proof)
+            if attack_active:
+                # Tamper with the proof to simulate a smart attacker who
+                # tries to make the proof look valid but can't perfectly
+                # forge the computation hash (would need the real data)
+                forged_proof = self._tamper_proof(forged_proof)
             result["zk_proof"] = forged_proof
 
         return result
@@ -232,6 +272,65 @@ class MaliciousClient(FederatedClient):
         return scaled
 
     @staticmethod
+    def _apply_targeted_logit_shift(
+        global_weights: Dict[str, torch.Tensor],
+        local_weights: Dict[str, torch.Tensor],
+        source_label: int,
+        target_label: int,
+        boost_factor: float,
+    ) -> Dict[str, torch.Tensor]:
+        """
+        Applies a targeted backdoor to the final classifier layer by
+        boosting the target class logits and suppressing the source class.
+
+        This is intentionally narrower than a full-model scaling attack so
+        the main-task accuracy stays relatively intact while the backdoor
+        activation rate rises.
+        """
+        attacked = {k: v.clone() for k, v in local_weights.items()}
+
+        final_weight_key = None
+        final_bias_key = None
+        for key in sorted(attacked.keys()):
+            value = attacked[key]
+            if isinstance(value, torch.Tensor) and value.ndim == 2 and value.shape[0] >= max(source_label, target_label) + 1:
+                final_weight_key = key
+            if isinstance(value, torch.Tensor) and value.ndim == 1 and value.shape[0] >= max(source_label, target_label) + 1:
+                final_bias_key = key
+
+        # Fallback to the last 2D/1D tensors if exact classifier keys are not
+        # easy to infer from the state dict ordering.
+        if final_weight_key is None:
+            for key in reversed(list(attacked.keys())):
+                value = attacked[key]
+                if isinstance(value, torch.Tensor) and value.ndim == 2:
+                    final_weight_key = key
+                    break
+        if final_bias_key is None:
+            for key in reversed(list(attacked.keys())):
+                value = attacked[key]
+                if isinstance(value, torch.Tensor) and value.ndim == 1:
+                    final_bias_key = key
+                    break
+
+        if final_weight_key is not None and final_bias_key is not None:
+            weight_delta = (local_weights[final_weight_key] - global_weights[final_weight_key]).detach().clone()
+            bias_delta = (local_weights[final_bias_key] - global_weights[final_bias_key]).detach().clone()
+
+            target_strength = float(boost_factor) * 0.15
+            source_strength = float(boost_factor) * 0.10
+
+            attacked[final_weight_key] = global_weights[final_weight_key].clone() + weight_delta * 1.0
+            attacked[final_bias_key] = global_weights[final_bias_key].clone() + bias_delta * 1.0
+
+            attacked[final_weight_key][target_label] += target_strength
+            attacked[final_weight_key][source_label] -= source_strength
+            attacked[final_bias_key][target_label] += target_strength
+            attacked[final_bias_key][source_label] -= source_strength
+
+        return attacked
+
+    @staticmethod
     def _tamper_proof(proof: GradientProof) -> GradientProof:
         """
         Simulates a smart attacker attempting to forge a valid proof.
@@ -241,11 +340,11 @@ class MaliciousClient(FederatedClient):
         algebraic consistency because they don't have the real
         computation trace from honest data.
 
-        We tamper with the claimed_sum to simulate this — the proof
+        We tamper with the claimed_sum to simulate this -- the proof
         structure looks right but the numbers don't add up.
         """
         import random
-        # Corrupt the claimed sum — this breaks the SumCheck invariant
+        # Corrupt the claimed sum -- this breaks the SumCheck invariant
         # g_1(0) + g_1(1) will no longer equal claimed_sum
         proof.claimed_sum *= (1.0 + random.uniform(0.05, 0.15))
         return proof

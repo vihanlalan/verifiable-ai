@@ -8,7 +8,7 @@ Dataset : ogbn-arxiv (OGB)
 Task    : Node classification (40 classes)
 
 Why GraphSAGE over GCN in federated settings:
-  GCN requires the full graph Laplacian — unavailable when clients
+  GCN requires the full graph Laplacian -- unavailable when clients
   only hold subgraphs. GraphSAGE samples and aggregates from local
   neighborhoods, making it naturally compatible with per-client
   subgraph training.
@@ -33,7 +33,7 @@ from fedverify.core.model_registry import FederatedModel
 class _GraphSAGENet(nn.Module):
     """
     Multi-layer GraphSAGE network.
-    Internal class — external code interacts through GraphSAGEModel.
+    Internal class -- external code interacts through GraphSAGEModel.
     """
 
     def __init__(

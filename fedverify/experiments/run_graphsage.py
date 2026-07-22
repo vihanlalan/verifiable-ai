@@ -1,7 +1,7 @@
 """
 fedverify/experiments/run_graphsage.py
 
-Phase 1 Validation — Experiment 1
+Phase 1 Validation -- Experiment 1
 Model   : GraphSAGE
 Dataset : ogbn-arxiv (OGB)
 Task    : Node Classification
@@ -17,9 +17,9 @@ from ogb.nodeproppred import PygNodePropPredDataset, Evaluator
 from fedverify.core import FederatedClient, FederatedServer, DataPartitioner
 from fedverify.models import GraphSAGEModel
 
-# ──────────────────────────────────────────────
+# ----------------------------------------------
 # Configuration
-# ──────────────────────────────────────────────
+# ----------------------------------------------
 CONFIG = {
     "num_clients"    : 5,
     "global_rounds"  : 10,
@@ -38,14 +38,14 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"\n  Device: {device.type.upper()}")
 
-    # ── Load Data ──
+    # -- Load Data --
     print("  Loading ogbn-arxiv...")
     dataset   = PygNodePropPredDataset(name="ogbn-arxiv", root="./data")
     data      = dataset[0].to(device)
     split_idx = dataset.get_idx_split()
     evaluator = Evaluator(name="ogbn-arxiv")
 
-    # ── Partition Training Nodes ──
+    # -- Partition Training Nodes --
     partitioner  = DataPartitioner(
         num_clients = CONFIG["num_clients"],
         strategy    = "dirichlet",
@@ -56,7 +56,7 @@ def main():
         labels  = data.y.cpu(),
     )
 
-    # ── Build Global Model ──
+    # -- Build Global Model --
     global_model = GraphSAGEModel(
         in_channels     = data.x.shape[1],
         hidden_channels = CONFIG["hidden_dim"],
@@ -71,7 +71,7 @@ def main():
         batch_size      = CONFIG["batch_size"],
     )
 
-    # ── Build Clients ──
+    # -- Build Clients --
     # Each client gets a NeighborLoader scoped to their node partition
     clients = []
     for i, node_idx in enumerate(client_node_sets):
@@ -90,7 +90,7 @@ def main():
             fed_model  = client_model,
         ))
 
-    # ── Build Eval Loader ──
+    # -- Build Eval Loader --
     # Server uses this for global model evaluation each round
     eval_loader = NeighborLoader(
         data,
@@ -100,7 +100,7 @@ def main():
         shuffle       = False,
     )
 
-    # ── Run Federation ──
+    # -- Run Federation --
     server = FederatedServer(
         global_model    = global_model,
         clients         = clients,

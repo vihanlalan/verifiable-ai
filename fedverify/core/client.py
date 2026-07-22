@@ -1,7 +1,7 @@
 """
 fedverify/core/client.py
 
-FederatedClient — model-agnostic local training logic.
+FederatedClient -- model-agnostic local training logic.
 
 Each client holds:
   - A node/sample index set defining their local data partition

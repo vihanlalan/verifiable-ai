@@ -1,7 +1,7 @@
 """
 fedverify/experiments/run_mlp.py
 
-Phase 1 Validation — Experiment 2
+Phase 1 Validation -- Experiment 2
 Model   : MLP
 Dataset : MNIST
 Task    : Image Classification
@@ -23,9 +23,9 @@ from torch.utils.data import DataLoader
 from fedverify.core import FederatedClient, FederatedServer, DataPartitioner
 from fedverify.models import MLPModel
 
-# ──────────────────────────────────────────────
+# ----------------------------------------------
 # Configuration
-# ──────────────────────────────────────────────
+# ----------------------------------------------
 CONFIG = {
     "num_clients"    : 5,
     "global_rounds"  : 10,
@@ -42,7 +42,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"\n  Device: {device.type.upper()}")
 
-    # ── Load Data ──
+    # -- Load Data --
     print("  Loading MNIST...")
     transform = transforms.Compose([
         transforms.ToTensor(),
@@ -51,7 +51,7 @@ def main():
     train_dataset = datasets.MNIST("./data", train=True,  download=True, transform=transform)
     test_dataset  = datasets.MNIST("./data", train=False, download=True, transform=transform)
 
-    # ── Partition Training Data ──
+    # -- Partition Training Data --
     labels = torch.tensor([train_dataset[i][1] for i in range(len(train_dataset))])
 
     partitioner = DataPartitioner(
@@ -65,10 +65,10 @@ def main():
         batch_size = CONFIG["batch_size"],
     )
 
-    # ── Eval Loader ──
+    # -- Eval Loader --
     eval_loader = DataLoader(test_dataset, batch_size=1000, shuffle=False)
 
-    # ── Build Global Model ──
+    # -- Build Global Model --
     global_model = MLPModel(
         input_dim  = 784,
         hidden_dim = CONFIG["hidden_dim"],
@@ -77,7 +77,7 @@ def main():
         device     = device,
     )
 
-    # ── Build Clients ──
+    # -- Build Clients --
     # Exact same FederatedClient class as the GraphSAGE experiment
     clients = []
     for i, loader in enumerate(client_loaders):
@@ -88,7 +88,7 @@ def main():
             fed_model  = client_model,
         ))
 
-    # ── Run Federation ──
+    # -- Run Federation --
     # Exact same FederatedServer class as the GraphSAGE experiment
     server = FederatedServer(
         global_model    = global_model,

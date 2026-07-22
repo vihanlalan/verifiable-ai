@@ -1,7 +1,7 @@
 """
 fedverify/core/model_registry.py
 
-Defines the FederatedModel interface — the abstraction that decouples
+Defines the FederatedModel interface -- the abstraction that decouples
 the security pipeline from any specific model architecture.
 
 Any PyTorch model can participate in the federated framework by either:
@@ -40,7 +40,7 @@ class FederatedModel(ABC):
     # ------------------------------------------------------------------
     # Weight Interface
     # These methods are called by FederatedClient and FederatedServer.
-    # They operate on state_dict — architecture agnostic by definition.
+    # They operate on state_dict -- architecture agnostic by definition.
     # ------------------------------------------------------------------
 
     def get_weights(self) -> Dict[str, torch.Tensor]:
@@ -62,7 +62,7 @@ class FederatedModel(ABC):
     def get_flat_weights(self) -> torch.Tensor:
         """
         Returns all model parameters as a single flat 1D tensor.
-        This is the representation the Phase 2 spectral filter operates on —
+        This is the representation the Phase 2 spectral filter operates on --
         SVD requires vectors, not nested state dicts.
         """
         return torch.cat([
@@ -132,7 +132,7 @@ class FederatedModel(ABC):
 
 
 # ------------------------------------------------------------------
-# register_model() — convenience wrapper
+# register_model() -- convenience wrapper
 # Allows wrapping an existing nn.Module without subclassing
 # ------------------------------------------------------------------
 

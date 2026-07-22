@@ -21,3 +21,6 @@ ogb
 numpy
 tqdm
 Flask>=2.0
+streamlit>=1.30
+pandas>=1.5
+matplotlib>=3.7

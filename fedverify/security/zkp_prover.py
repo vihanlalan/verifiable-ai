@@ -1,7 +1,7 @@
 """
 fedverify/security/zkp_prover.py
 
-Secure Gradient Validation Circuit (SGVC) — Phase 3 cryptographic layer.
+Secure Gradient Validation Circuit (SGVC) -- Phase 3 cryptographic layer.
 
 Implements a simulated SumCheckGKR zero-knowledge proof protocol that
 forces clients to prove they executed backpropagation honestly, without
@@ -10,14 +10,14 @@ revealing their private training data.
 Theory:
   The SumCheck protocol reduces verification of a multi-variate polynomial
   sum to a sequence of univariate polynomial checks. For a computation
-  trace f(x₁,...,xₙ) representing the forward-pass + loss + backprop:
+  trace f(x1,...,x?) representing the forward-pass + loss + backprop:
 
-    1. Prover claims H = Σ_{x∈{0,1}^n} f(x₁,...,xₙ)
-    2. Round 1: Prover sends g₁(X₁) = Σ_{x₂,...,xₙ} f(X₁, x₂,...,xₙ)
-       Verifier checks g₁(0) + g₁(1) == H, picks random r₁
-    3. Round i: Prover sends gᵢ(Xᵢ) = Σ_{xᵢ₊₁,...,xₙ} f(r₁,...,rᵢ₋₁, Xᵢ, xᵢ₊₁,...,xₙ)
-       Verifier checks gᵢ(0) + gᵢ(1) == gᵢ₋₁(rᵢ₋₁), picks random rᵢ
-    4. Final: Verifier evaluates f(r₁,...,rₙ) directly (oracle query)
+    1. Prover claims H = ?_{x?{0,1}^n} f(x1,...,x?)
+    2. Round 1: Prover sends g1(X1) = ?_{x2,...,x?} f(X1, x2,...,x?)
+       Verifier checks g1(0) + g1(1) == H, picks random r1
+    3. Round i: Prover sends g?(X?) = ?_{x??1,...,x?} f(r1,...,r??1, X?, x??1,...,x?)
+       Verifier checks g?(0) + g?(1) == g??1(r??1), picks random r?
+    4. Final: Verifier evaluates f(r1,...,r?) directly (oracle query)
 
   The Fiat-Shamir heuristic replaces the verifier's random challenges
   with deterministic hashes of the transcript, making the proof
@@ -45,7 +45,7 @@ from typing import List, Tuple, Dict, Optional
 
 
 # ------------------------------------------------------------------
-# GradientProof — the proof artifact transmitted from client to server
+# GradientProof -- the proof artifact transmitted from client to server
 # ------------------------------------------------------------------
 
 @dataclass
@@ -62,8 +62,8 @@ class GradientProof:
         challenges         : list of Fiat-Shamir-derived random challenges
         computation_hash   : SHA-256 of (initial_weights || final_gradient)
                              binding the proof to the specific computation
-        num_rounds         : number of SumCheck rounds (= log₂ of trace dimension)
-        final_evaluation   : f(r₁,...,rₙ) — the oracle evaluation at the
+        num_rounds         : number of SumCheck rounds (= log2 of trace dimension)
+        final_evaluation   : f(r1,...,r?) -- the oracle evaluation at the
                              random point, for the verifier's final check
     """
     claimed_sum: float
@@ -129,9 +129,9 @@ def _compute_trace_hash(
 ) -> str:
     """
     Computes a cryptographic hash binding the proof to a specific
-    weight transition (w_global → w_updated).
+    weight transition (w_global ? w_updated).
 
-    This prevents proof replay attacks — a proof generated for one
+    This prevents proof replay attacks -- a proof generated for one
     round cannot be reused for a different round.
     """
     h = hashlib.sha256()
@@ -254,7 +254,7 @@ class SumCheckProver:
 
         Steps:
           1. Build computation trace from weight transition
-          2. Compute the claimed sum H = Σ trace[i]
+          2. Compute the claimed sum H = ? trace[i]
           3. Run SumCheck rounds with Fiat-Shamir challenges
           4. Package into GradientProof
 
@@ -263,7 +263,7 @@ class SumCheckProver:
             final_weights   : local weights after training
 
         Returns:
-            GradientProof — the complete non-interactive proof
+            GradientProof -- the complete non-interactive proof
         """
         # Step 1: Build the computation trace
         trace = _build_computation_trace(
@@ -287,7 +287,7 @@ class SumCheckProver:
 
         for round_idx in range(self.num_rounds):
             # Compute the univariate polynomial for this round
-            # g_i(X) = Σ_{remaining vars} f(r₁,...,rᵢ₋₁, X, xᵢ₊₁,...,xₙ)
+            # g_i(X) = ?_{remaining vars} f(r1,...,r??1, X, x??1,...,x?)
             poly_coeffs = self._compute_round_polynomial(current_trace, round_idx)
             round_polynomials.append(poly_coeffs)
 
@@ -322,8 +322,8 @@ class SumCheckProver:
         Computes the univariate polynomial g_i(X) for the current round.
 
         For a multilinear polynomial, each round polynomial is at most
-        degree 1 (linear). We represent it as [a₀, a₁] where:
-            g_i(X) = a₀ + a₁·X
+        degree 1 (linear). We represent it as [a0, a1] where:
+            g_i(X) = a0 + a1?X
 
         The key property: g_i(0) + g_i(1) must equal the previous
         round's claimed value (or the initial claimed_sum for round 0).
@@ -336,7 +336,7 @@ class SumCheckProver:
         g_at_0 = float(np.sum(trace[:half]))
         g_at_1 = float(np.sum(trace[half:]))
 
-        # Polynomial coefficients: g(X) = g(0) + (g(1) - g(0)) · X
+        # Polynomial coefficients: g(X) = g(0) + (g(1) - g(0)) ? X
         a0 = g_at_0
         a1 = g_at_1 - g_at_0
 
@@ -348,7 +348,7 @@ class SumCheckProver:
         to the random challenge value.
 
         For multilinear extension:
-            f(r, x₂,...,xₙ) = (1-r)·f(0, x₂,...,xₙ) + r·f(1, x₂,...,xₙ)
+            f(r, x2,...,x?) = (1-r)?f(0, x2,...,x?) + r?f(1, x2,...,x?)
         """
         half = len(trace) // 2
         if half == 0:
@@ -377,7 +377,7 @@ class SumCheckVerifier:
       2. Checks each round polynomial: g_i(0) + g_i(1) == previous value
       3. Verifies the final evaluation matches the last polynomial
 
-    If ANY check fails, the proof is rejected — the client either
+    If ANY check fails, the proof is rejected -- the client either
     didn't compute honestly or forged a proof.
 
     Usage:
@@ -467,7 +467,7 @@ class SumCheckVerifier:
 
 
 # ------------------------------------------------------------------
-# ZKVerificationFilter — aggregation pipeline middleware
+# ZKVerificationFilter -- aggregation pipeline middleware
 # ------------------------------------------------------------------
 
 class ZKVerificationFilter:
@@ -476,7 +476,7 @@ class ZKVerificationFilter:
     passing updates to the next stage (typically SpectralFilter).
 
     Sits at the front of the pipeline:
-        ZKVerificationFilter → SpectralFilter → weighted_fedavg
+        ZKVerificationFilter ? SpectralFilter ? weighted_fedavg
 
     Clients whose proofs fail verification are immediately dropped.
     This catches "smart" attackers who might forge updates that
@@ -526,7 +526,7 @@ class ZKVerificationFilter:
             proof = update.get("zk_proof")
 
             if proof is None:
-                # No proof attached — reject
+                # No proof attached -- reject
                 rejected_ids.append((update["client_id"], "NO_PROOF"))
                 continue
 
@@ -543,16 +543,16 @@ class ZKVerificationFilter:
             # Fail-safe: if all proofs fail, fall back to using all updates
             # (this shouldn't happen in normal operation)
             if self.verbose:
-                print(f"  │  ⚠ FAIL-SAFE: All proofs rejected — using all updates")
+                print(f"  |  WARN FAIL-SAFE: All proofs rejected -- using all updates")
             return self.base_fn(updates, global_model)
 
         return self.base_fn(verified_updates, global_model)
 
     def _print_log(self, all_updates, verified, rejected):
         """Pretty-prints the ZK verification results."""
-        print(f"\n  ┌─ ZK Verification — Round {self.round_num} ──────────────────")
-        print(f"  │  {'Client':<10} {'Proof Status':<20}")
-        print(f"  │  {'─' * 30}")
+        print(f"\n  +- ZK Verification -- Round {self.round_num} ------------------")
+        print(f"  |  {'Client':<10} {'Proof Status':<20}")
+        print(f"  |  {'-' * 30}")
 
         verified_ids = {u["client_id"] for u in verified}
         rejected_dict = {cid: reason for cid, reason in rejected}
@@ -560,18 +560,18 @@ class ZKVerificationFilter:
         for update in all_updates:
             cid = update["client_id"]
             if cid in verified_ids:
-                print(f"  │  {cid:<10} {'✓ VERIFIED':<20}")
+                print(f"  |  {cid:<10} {'OK VERIFIED':<20}")
             else:
                 reason = rejected_dict.get(cid, "UNKNOWN")
-                print(f"  │  {cid:<10} {'✗ REJECTED (' + reason + ')':<20}")
+                print(f"  |  {cid:<10} {'FAIL REJECTED (' + reason + ')':<20}")
 
         if rejected:
-            print(f"  │  Rejected clients: {[r[0] for r in rejected]}")
+            print(f"  |  Rejected clients: {[r[0] for r in rejected]}")
         else:
-            print(f"  │  All proofs verified successfully")
-        print(f"  └────────────────────────────────────────────\n")
+            print(f"  |  All proofs verified successfully")
+        print(f"  +--------------------------------------------\n")
 
     @property
     def __name__(self):
         """Allows FederatedServer to print the aggregation function name."""
-        return f"ZKVerifier → {self.base_fn.__name__}"
+        return f"ZKVerifier ? {self.base_fn.__name__}"

@@ -64,7 +64,7 @@ class MLPModel(FederatedModel):
     """
     MLP wrapped in the FederatedModel interface.
 
-    Identical interface to GraphSAGEModel — the server and clients
+    Identical interface to GraphSAGEModel -- the server and clients
     cannot distinguish between the two.
     """
 
