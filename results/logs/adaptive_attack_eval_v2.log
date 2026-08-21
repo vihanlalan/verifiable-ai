@@ -1,0 +1,416 @@
+
+  Device: CUDA
+
+  DataPartitioner -- strategy=dirichlet, alpha=0.5
+  Client        Samples
+  ----------------------
+  0               7,787
+  1               4,340
+  2              10,376
+  3               7,916
+  4               9,473
+  5              13,814
+  6               6,294
+
+  Calibration: estimated honest update norm = 348.0952
+
+[1/3] Naive attack (no norm disguise) vs SpectralFilter
+
+  +- SpectralFilter -- Round 1 ------------------
+  |  Threshold : 216.2601
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          35.1963      OK passed
+  |  1          187.9372     OK passed
+  |  2          80.8595      OK passed
+  |  3          29.5282      OK passed
+  |  4          41.1822      OK passed
+  |  5          230.8258     FAIL DROPPED
+  |  6          100.2059     OK passed
+  |  Flagged clients: [5]
+  +--------------------------------------------
+
+  Round 1: accuracy=0.8824
+
+  +- SpectralFilter -- Round 2 ------------------
+  |  Threshold : 3312.1470
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          2968.4749    OK passed
+  |  1          3121.0823    OK passed
+  |  2          2852.5730    OK passed
+  |  3          2962.8296    OK passed
+  |  4          17641.2227   FAIL DROPPED
+  |  5          2702.7935    OK passed
+  |  6          3033.4675    OK passed
+  |  Flagged clients: [4]
+  +--------------------------------------------
+
+  Round 2: accuracy=0.9280
+
+  +- SpectralFilter -- Round 3 ------------------
+  |  Threshold : 3314.6152
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          2971.2485    OK passed
+  |  1          3123.6780    OK passed
+  |  2          2855.4497    OK passed
+  |  3          2965.6033    OK passed
+  |  4          17658.0312   FAIL DROPPED
+  |  5          2705.8459    OK passed
+  |  6          3036.2090    OK passed
+  |  Flagged clients: [4]
+  +--------------------------------------------
+
+  Round 3: accuracy=0.9459
+
+  +- SpectralFilter -- Round 4 ------------------
+  |  Threshold : 3316.7803
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          2973.5469    OK passed
+  |  1          3125.7983    OK passed
+  |  2          2857.7930    OK passed
+  |  3          2967.9043    OK passed
+  |  4          17671.8281   FAIL DROPPED
+  |  5          2708.3413    OK passed
+  |  6          3038.4421    OK passed
+  |  Flagged clients: [4]
+  +--------------------------------------------
+
+  Round 4: accuracy=0.9549
+
+  +- SpectralFilter -- Round 5 ------------------
+  |  Threshold : 3317.2893
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          2974.2217    OK passed
+  |  1          3126.4175    OK passed
+  |  2          2858.5237    OK passed
+  |  3          2968.5850    OK passed
+  |  4          17675.9473   FAIL DROPPED
+  |  5          2709.0923    OK passed
+  |  6          3039.1074    OK passed
+  |  Flagged clients: [4]
+  +--------------------------------------------
+
+  Round 5: accuracy=0.9606
+
+  +- SpectralFilter -- Round 6 ------------------
+  |  Threshold : 3322.9917
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          2980.7515    OK passed
+  |  1          3132.5750    OK passed
+  |  2          2865.3325    OK passed
+  |  3          2975.1829    OK passed
+  |  4          17715.5410   FAIL DROPPED
+  |  5          2716.2527    OK passed
+  |  6          3045.4463    OK passed
+  |  Flagged clients: [4]
+  +--------------------------------------------
+
+  Round 6: accuracy=0.9637
+
+  +- SpectralFilter -- Round 7 ------------------
+  |  Threshold : 3320.7622
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          2978.1572    OK passed
+  |  1          3130.1277    OK passed
+  |  2          2862.6152    OK passed
+  |  3          2972.5078    OK passed
+  |  4          17699.6641   FAIL DROPPED
+  |  5          2713.3762    OK passed
+  |  6          3042.8801    OK passed
+  |  Flagged clients: [4]
+  +--------------------------------------------
+
+  Round 7: accuracy=0.9642
+
+  +- SpectralFilter -- Round 8 ------------------
+  |  Threshold : 3318.0625
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          2975.0852    OK passed
+  |  1          3127.2258    OK passed
+  |  2          2859.4177    OK passed
+  |  3          2969.4165    OK passed
+  |  4          17681.1094   FAIL DROPPED
+  |  5          2710.0708    OK passed
+  |  6          3039.8970    OK passed
+  |  Flagged clients: [4]
+  +--------------------------------------------
+
+  Round 8: accuracy=0.9679
+
+[2/3] Norm-bounded poisoning (fixed bound = calibrated honest norm)
+
+  +- SpectralFilter -- Round 1 ------------------
+  |  Threshold : 216.2083
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          35.1962      OK passed
+  |  1          187.9327     OK passed
+  |  2          80.8464      OK passed
+  |  3          29.5069      OK passed
+  |  4          41.1816      OK passed
+  |  5          230.8170     FAIL DROPPED
+  |  6          100.2092     OK passed
+  |  Flagged clients: [5]
+  +--------------------------------------------
+
+  Round 1: accuracy=0.8877
+
+  +- SpectralFilter -- Round 2 ------------------
+  |  Threshold : 299.7533
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          25.1095      OK passed
+  |  1          177.8233     OK passed
+  |  2          90.9489      OK passed
+  |  3          19.4210      OK passed
+  |  4          19.3687      OK passed
+  |  5          240.8928     OK passed
+  |  6          90.1192      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 2: accuracy=0.9180
+
+  +- SpectralFilter -- Round 3 ------------------
+  |  Threshold : 299.2354
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          25.0611      OK passed
+  |  1          177.7898     OK passed
+  |  2          90.9648      OK passed
+  |  3          19.3840      OK passed
+  |  4          19.5497      OK passed
+  |  5          240.9046     OK passed
+  |  6          90.0848      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 3: accuracy=0.9379
+
+  +- SpectralFilter -- Round 4 ------------------
+  |  Threshold : 299.2197
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          25.0632      OK passed
+  |  1          177.7824     OK passed
+  |  2          90.9662      OK passed
+  |  3          19.3723      OK passed
+  |  4          19.5620      OK passed
+  |  5          240.9037     OK passed
+  |  6          90.0900      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 4: accuracy=0.9473
+
+  +- SpectralFilter -- Round 5 ------------------
+  |  Threshold : 299.2788
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          25.0721      OK passed
+  |  1          177.7869     OK passed
+  |  2          90.9632      OK passed
+  |  3          19.3760      OK passed
+  |  4          19.5439      OK passed
+  |  5          240.9072     OK passed
+  |  6          90.0914      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 5: accuracy=0.9540
+
+  +- SpectralFilter -- Round 6 ------------------
+  |  Threshold : 298.8207
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          25.0416      OK passed
+  |  1          177.7675     OK passed
+  |  2          90.9745      OK passed
+  |  3          19.3583      OK passed
+  |  4          19.6626      OK passed
+  |  5          240.9199     OK passed
+  |  6          90.0646      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 6: accuracy=0.9574
+
+  +- SpectralFilter -- Round 7 ------------------
+  |  Threshold : 298.9267
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          25.0575      OK passed
+  |  1          177.7739     OK passed
+  |  2          90.9725      OK passed
+  |  3          19.3700      OK passed
+  |  4          19.6244      OK passed
+  |  5          240.9160     OK passed
+  |  6          90.0628      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 7: accuracy=0.9600
+
+  +- SpectralFilter -- Round 8 ------------------
+  |  Threshold : 298.7661
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          25.0565      OK passed
+  |  1          177.7729     OK passed
+  |  2          90.9764      OK passed
+  |  3          19.3425      OK passed
+  |  4          19.6677      OK passed
+  |  5          240.9181     OK passed
+  |  6          90.0547      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 8: accuracy=0.9589
+
+[3/3] Adaptive-norm evasion (tracks live honest-norm estimate)
+
+  +- SpectralFilter -- Round 1 ------------------
+  |  Threshold : 216.2405
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          35.1939      OK passed
+  |  1          187.9387     OK passed
+  |  2          80.8528      OK passed
+  |  3          29.5091      OK passed
+  |  4          41.1967      OK passed
+  |  5          230.8003     FAIL DROPPED
+  |  6          100.2082     OK passed
+  |  Flagged clients: [5]
+  +--------------------------------------------
+
+  Round 1: accuracy=0.8846
+
+  +- SpectralFilter -- Round 2 ------------------
+  |  Threshold : 290.5752
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          24.6814      OK passed
+  |  1          177.3921     OK passed
+  |  2          91.3857      OK passed
+  |  3          18.9806      OK passed
+  |  4          21.9535      OK passed
+  |  5          241.3202     OK passed
+  |  6          89.6983      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 2: accuracy=0.9280
+
+  +- SpectralFilter -- Round 3 ------------------
+  |  Threshold : 290.0999
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          24.6414      OK passed
+  |  1          177.3614     OK passed
+  |  2          91.3805      OK passed
+  |  3          18.9656      OK passed
+  |  4          22.0684      OK passed
+  |  5          241.3204     OK passed
+  |  6          89.6644      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 3: accuracy=0.9401
+
+  +- SpectralFilter -- Round 4 ------------------
+  |  Threshold : 289.4858
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          24.6230      OK passed
+  |  1          177.3382     OK passed
+  |  2          91.4083      OK passed
+  |  3          18.9166      OK passed
+  |  4          22.2463      OK passed
+  |  5          241.3583     OK passed
+  |  6          89.6426      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 4: accuracy=0.9441
+
+  +- SpectralFilter -- Round 5 ------------------
+  |  Threshold : 289.5648
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          24.6201      OK passed
+  |  1          177.3493     OK passed
+  |  2          91.3985      OK passed
+  |  3          18.9302      OK passed
+  |  4          22.2166      OK passed
+  |  5          241.3580     OK passed
+  |  6          89.6402      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 5: accuracy=0.9484
+
+  +- SpectralFilter -- Round 6 ------------------
+  |  Threshold : 289.4483
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          24.6230      OK passed
+  |  1          177.3412     OK passed
+  |  2          91.4005      OK passed
+  |  3          18.9334      OK passed
+  |  4          22.2359      OK passed
+  |  5          241.3583     OK passed
+  |  6          89.6253      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 6: accuracy=0.9527
+
+  +- SpectralFilter -- Round 7 ------------------
+  |  Threshold : 289.1706
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          24.6136      OK passed
+  |  1          177.3355     OK passed
+  |  2          91.4062      OK passed
+  |  3          18.9116      OK passed
+  |  4          22.3082      OK passed
+  |  5          241.3722     OK passed
+  |  6          89.6093      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 7: accuracy=0.9541
+
+  +- SpectralFilter -- Round 8 ------------------
+  |  Threshold : 288.6699
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          24.5868      OK passed
+  |  1          177.3165     OK passed
+  |  2          91.4374      OK passed
+  |  3          18.8950      OK passed
+  |  4          22.4490      OK passed
+  |  5          241.3982     OK passed
+  |  6          89.5883      OK passed
+  |  All clients passed
+  +--------------------------------------------
+
+  Round 8: accuracy=0.9612
+
+======================================================================
+  ADAPTIVE ATTACK EVALUATION -- vs SpectralFilter
+======================================================================
+  Attack            Final Acc   Rounds Flagged   Total Rounds
+  ------------------------------------------------------------
+  naive                0.9679                7              8
+  norm_bounded         0.9589                0              8
+  adaptive_norm        0.9612                0              8
+======================================================================
+

@@ -120,6 +120,13 @@ class FEMNISTPartitioner:
             transforms.Normalize((0.1307,), (0.3081,)),
         ])
 
+        # torchvision's hardcoded EMNIST URL (itl.nist.gov/.../gzip.zip) now
+        # 302-redirects to a NIST landing page instead of the archive, since
+        # NIST reorganized their site -- this breaks the download with a
+        # "File not found or corrupted" error. biometrics.nist.gov still
+        # serves the same file (verified: same md5, same ~562MB zip).
+        datasets.EMNIST.url = "https://biometrics.nist.gov/cs_links/EMNIST/gzip.zip"
+
         # -- Download / load EMNIST digits --
         train_ds = datasets.EMNIST(
             root=self.data_dir, split="digits",
@@ -179,7 +186,10 @@ class FEMNISTPartitioner:
             pct      = class_counts[dominant] / max(len(all_indices), 1) * 100
 
             subset = Subset(train_ds, all_indices)
-            loader = DataLoader(subset, batch_size=batch_size, shuffle=True)
+            # drop_last avoids a stray final batch of size 1, which crashes
+            # BatchNorm1d during training ("Expected more than 1 value per
+            # channel"); harmless here since we only lose <batch_size samples.
+            loader = DataLoader(subset, batch_size=batch_size, shuffle=True, drop_last=True)
             client_loaders.append(loader)
             print(
                 f"  {cid:<10} {len(all_indices):>8,}   "

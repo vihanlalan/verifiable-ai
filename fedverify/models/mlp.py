@@ -90,6 +90,11 @@ class MLPModel(FederatedModel):
         Trains MLP on local image data.
         Returns updated state dict on CPU.
         """
+        # train_round always leaves self.model on CPU at the end (see the
+        # return line below), so it must be moved back to self.device here
+        # -- otherwise round 2+ crashes with a CPU/CUDA mismatch against the
+        # data, which train_round *does* move to self.device every round.
+        self.model.to(self.device)
         optimizer = optim.SGD(self.model.parameters(), lr=lr, momentum=0.9)
         self.model.train()
 

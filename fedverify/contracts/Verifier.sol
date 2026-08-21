@@ -20,11 +20,24 @@ pragma solidity ^0.8.20;
  *   - Proofs are verified against a Merkle root committed by the aggregator.
  *
  * Architecture note:
- *   The actual ZK proof verification happens off-chain (in Python).
- *   This contract stores and enforces the *results* of that verification.
- *   A full on-chain verifier (e.g., Groth16) could replace the Merkle
- *   proof check in a production deployment.
+ *   submitUpdate() verifies proofs via an off-chain-computed Merkle root
+ *   (the aggregator commits currentProofMerkleRoot after checking proofs
+ *   off-chain). submitUpdateWithSnarkProof() is the fully on-chain
+ *   alternative: it calls a deployed Groth16Verifier contract directly,
+ *   so proof validity is enforced by an EVM pairing-check transaction,
+ *   not trusted from an off-chain report. Both paths are kept side by
+ *   side rather than merged, so existing Merkle-based deployments/tests
+ *   are unaffected by the addition.
  */
+interface IGroth16Verifier {
+    function verifyProof(
+        uint[2] calldata _pA,
+        uint[2][2] calldata _pB,
+        uint[2] calldata _pC,
+        uint[4] calldata _pubSignals
+    ) external view returns (bool);
+}
+
 contract FedVerifyJudge {
 
     // ──────────────────────────────────────────────
@@ -45,6 +58,10 @@ contract FedVerifyJudge {
 
     /// @notice Current federated learning round number
     uint256 public currentRound;
+
+    /// @notice Deployed Groth16 verifier for GradientStep proofs, used by
+    ///         submitUpdateWithSnarkProof (the fully on-chain proof path)
+    IGroth16Verifier public snarkVerifier;
 
     // ──────────────────────────────────────────────
     // Client Registry
@@ -151,12 +168,16 @@ contract FedVerifyJudge {
      * @notice Deploys the FedVerify Judge contract
      * @param _spectralThreshold Initial spectral anomaly threshold (scaled 1e18)
      * @param _minimumStake      Minimum ETH stake required for client registration
+     * @param _snarkVerifier     Deployed Groth16Verifier address for GradientStep
+     *                           proofs (pass address(0) to disable
+     *                           submitUpdateWithSnarkProof)
      */
-    constructor(uint256 _spectralThreshold, uint256 _minimumStake) {
+    constructor(uint256 _spectralThreshold, uint256 _minimumStake, address _snarkVerifier) {
         aggregator        = msg.sender;
         spectralThreshold = _spectralThreshold;
         minimumStake      = _minimumStake;
         currentRound      = 0;
+        snarkVerifier      = IGroth16Verifier(_snarkVerifier);
     }
 
     // ──────────────────────────────────────────────
@@ -255,6 +276,56 @@ contract FedVerifyJudge {
         }
 
         return computedHash == currentProofMerkleRoot;
+    }
+
+    /**
+     * @notice Submit a weight update proved via a real on-chain Groth16
+     *         proof (GradientStep circuit), instead of the off-chain
+     *         Merkle-root path in submitUpdate().
+     * @dev    require(snarkVerifier.verifyProof(...)) performs an actual
+     *         EVM pairing-check transaction -- a forged (pA,pB,pC) cannot
+     *         satisfy it, so this reverts before any state is written,
+     *         same guarantee as submitUpdate() but enforced by the chain
+     *         itself rather than trusted from an aggregator-reported root.
+     * @param pA,pB,pC     Groth16 proof points (snarkjs calldata format)
+     * @param pubSignals   The circuit's public signals
+     *                     [batchRoot, w0Commit, w1Commit, lr]
+     * @param spectralScore Client's spectral anomaly score (scaled 1e18)
+     * @param weightHash    Hash of the submitted weight update
+     */
+    function submitUpdateWithSnarkProof(
+        uint[2] calldata pA,
+        uint[2][2] calldata pB,
+        uint[2] calldata pC,
+        uint[4] calldata pubSignals,
+        uint256 spectralScore,
+        bytes32 weightHash
+    ) external onlyRegistered {
+        require(
+            snarkVerifier.verifyProof(pA, pB, pC, pubSignals),
+            "FedVerify: invalid SNARK proof"
+        );
+
+        bytes32 proofHash = keccak256(abi.encodePacked(pA, pB, pC, pubSignals));
+        bool accepted = spectralScore <= spectralThreshold;
+
+        submissions[currentRound][msg.sender] = UpdateSubmission({
+            client:        msg.sender,
+            proofHash:     proofHash,
+            spectralScore: spectralScore,
+            weightHash:    weightHash,
+            accepted:      accepted,
+            round:         currentRound
+        });
+
+        clients[msg.sender].roundsParticipated++;
+
+        if (!accepted) {
+            clients[msg.sender].roundsRejected++;
+            emit ProofRejected(msg.sender, currentRound, "spectral_threshold_exceeded");
+        }
+
+        emit UpdateSubmitted(msg.sender, currentRound, proofHash, spectralScore, accepted);
     }
 
     // ──────────────────────────────────────────────

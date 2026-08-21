@@ -338,8 +338,20 @@ def print_audit_table(results: list[AuditResult], shared_state: set):
         print("         (compiler may have dead-code-eliminated the security check)")
     elif overlap:
         print("VERDICT: [FAIL] FAIL -- B1  AND  B2 != ? (security and update logic overlap)")
+    elif not shared_state:
+        # Empty PC overlap alone is NOT sufficient: two functions can occupy
+        # disjoint bytecode ranges while B2 never actually reads the flag B1
+        # sets (e.g. the require() gating B2 was silently removed). The PC
+        # check catches interleaving bugs; this catches a missing/disconnected
+        # gate -- both are needed, and previously only the first was
+        # reflected in the verdict (a mutation dropping the require() still
+        # printed PASS here despite the storage-slot check above showing FAIL).
+        print("VERDICT: [FAIL] FAIL -- no shared state variable between B1 and B2")
+        print("         (the update function does not appear to be gated by the")
+        print("         verification function's state at all)")
     else:
-        print("VERDICT: [PASS] PASS -- security checks present, B1  AND  B2 = ?")
+        print("VERDICT: [PASS] PASS -- security checks present, B1  AND  B2 = ?, "
+              "and B2 is gated by B1's state")
     print("=" * 78)
 
 

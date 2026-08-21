@@ -1,0 +1,174 @@
+"""Live on-chain deployment/interaction, driving the real
+fedverify/contracts/onchain_bridge.py against an in-process py-evm test
+chain -- real transactions, real gas accounting, not a mock.
+"""
+
+import hashlib
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from fedverify.contracts.onchain_bridge import OnChainBridge
+from fedverify.security.groth16_calldata import proof_to_calldata
+
+from backend.state import state
+
+router = APIRouter(prefix="/api/chain", tags=["chain"])
+
+
+def _bridge() -> OnChainBridge:
+    if state["bridge"] is None:
+        raise HTTPException(400, "Chain not deployed yet -- call POST /api/chain/deploy first")
+    return state["bridge"]
+
+
+@router.post("/deploy")
+def deploy():
+    bridge = OnChainBridge()
+    judge_addr, verifier_addr = bridge.deploy()
+    state["bridge"] = bridge
+    state["judge_address"] = judge_addr
+    state["verifier_address"] = verifier_addr
+    state["registered_clients"] = []
+    return {
+        "judge_address": judge_addr,
+        "verifier_address": verifier_addr,
+        "accounts": bridge.accounts,
+        "gas_report": [
+            {"label": l, "gas": g, "latency_s": t} for l, g, t in bridge.gas_report.rows
+        ],
+    }
+
+
+@router.get("/status")
+def status():
+    bridge = state["bridge"]
+    if bridge is None:
+        return {"deployed": False}
+    return {
+        "deployed": True,
+        "judge_address": state["judge_address"],
+        "verifier_address": state["verifier_address"],
+        "accounts": bridge.accounts,
+        "registered_clients": state["registered_clients"],
+    }
+
+
+class RegisterRequest(BaseModel):
+    account_index: int
+    stake_eth: float = 0.1
+
+
+@router.post("/register-client")
+def register_client(req: RegisterRequest):
+    bridge = _bridge()
+    from web3 import Web3
+
+    client = bridge.accounts[req.account_index]
+    receipt = bridge.register_client(client, stake_wei=Web3.to_wei(req.stake_eth, "ether"))
+    if client not in state["registered_clients"]:
+        state["registered_clients"].append(client)
+    return {
+        "client": client,
+        "active": bridge.is_client_active(client),
+        "gas_used": receipt.gasUsed,
+        "status": receipt.status,
+    }
+
+
+class SubmitUpdateRequest(BaseModel):
+    account_index: int
+    spectral_score: float = 1.2
+    is_anomalous: bool = False
+
+
+@router.post("/submit-update")
+def submit_update(req: SubmitUpdateRequest):
+    bridge = _bridge()
+    client = bridge.accounts[req.account_index]
+    score = int((9.0 if req.is_anomalous else req.spectral_score) * 1e18)
+    proof_hash = hashlib.sha256(f"proof-{req.account_index}".encode()).digest()
+    weight_hash = hashlib.sha256(f"weights-{req.account_index}".encode()).digest()
+    receipt = bridge.submit_update(client, proof_hash, score, weight_hash)
+    return {"client": client, "gas_used": receipt.gasUsed, "status": receipt.status}
+
+
+class SubmitWithProofRequest(BaseModel):
+    account_index: int
+    spectral_score: float = 1.2
+    tamper: bool = False
+
+
+@router.post("/submit-update-with-proof")
+def submit_update_with_proof(req: SubmitWithProofRequest):
+    bridge = _bridge()
+    proof = state["last_snark_proof"]
+    if proof is None:
+        raise HTTPException(400, "No SNARK proof generated yet -- call POST /api/snark/prove first")
+
+    pA, pB, pC, pub = proof_to_calldata(proof)
+    if req.tamper:
+        pA = [pA[0] ^ 1, pA[1]]
+
+    client = bridge.accounts[req.account_index]
+    weight_hash = hashlib.sha256(b"weights-onchain-proof").digest()
+    score = int(req.spectral_score * 1e18)
+
+    try:
+        receipt = bridge.submit_update_with_snark_proof(
+            client, pA, pB, pC, pub, spectral_score_scaled=score, weight_hash=weight_hash,
+            label="submitUpdateWithSnarkProof (via API)",
+        )
+        return {
+            "client": client, "gas_used": receipt.gasUsed, "status": receipt.status,
+            "reverted": False,
+        }
+    except Exception as exc:  # noqa: BLE001 -- expected revert path for tampered proofs
+        return {"client": client, "reverted": True, "error": str(exc)[:300]}
+
+
+class CommitModelRequest(BaseModel):
+    account_index: int = 0
+    accuracy: float = 0.97
+    num_clients: int = 3
+
+
+@router.post("/commit-model")
+def commit_model(req: CommitModelRequest):
+    bridge = _bridge()
+    aggregator = bridge.accounts[req.account_index]
+    merkle_root = hashlib.sha256(f"model-round-{len(state['registered_clients'])}".encode()).digest()
+    receipt = bridge.commit_model(aggregator, merkle_root, int(req.accuracy * 1e18), req.num_clients)
+    return {
+        "gas_used": receipt.gasUsed, "status": receipt.status,
+        "model_history_length": bridge.get_model_history_length(),
+    }
+
+
+class SlashRequest(BaseModel):
+    account_index: int
+    aggregator_index: int = 0
+    reason: str = "spectral_threshold_exceeded"
+
+
+@router.post("/slash-client")
+def slash_client(req: SlashRequest):
+    bridge = _bridge()
+    aggregator = bridge.accounts[req.aggregator_index]
+    client = bridge.accounts[req.account_index]
+    receipt = bridge.slash_client(aggregator, client, req.reason)
+    return {
+        "client": client, "gas_used": receipt.gasUsed, "status": receipt.status,
+        "active_after": bridge.is_client_active(client),
+    }
+
+
+@router.get("/gas-report")
+def gas_report():
+    bridge = _bridge()
+    rows = [{"label": l, "gas": g, "latency_s": t} for l, g, t in bridge.gas_report.rows]
+    return {
+        "rows": rows,
+        "total_gas": sum(r["gas"] for r in rows),
+        "total_latency_s": sum(r["latency_s"] for r in rows),
+    }

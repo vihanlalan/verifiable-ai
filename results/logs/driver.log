@@ -1,0 +1,20 @@
++ PY311='/c/Users/Vidit J/AppData/Local/Programs/Python/Python311/python.exe'
++ cd 'c:/Users/Vidit J/OneDrive/Desktop/ipd/verifiable-ai'
++ echo '=== [1/4] run_baseline_comparison.py ==='
+=== [1/4] run_baseline_comparison.py ===
++ '/c/Users/Vidit J/AppData/Local/Programs/Python/Python311/python.exe' -m fedverify.experiments.run_baseline_comparison
++ echo 'exit code: 0'
++ echo '=== [2/4] run_adaptive_attack_eval.py ==='
+=== [2/4] run_adaptive_attack_eval.py ===
++ '/c/Users/Vidit J/AppData/Local/Programs/Python/Python311/python.exe' -m fedverify.experiments.run_adaptive_attack_eval
++ echo 'exit code: 0'
++ echo '=== [3/4] run_spectral_fpr_study.py ==='
+=== [3/4] run_spectral_fpr_study.py ===
++ '/c/Users/Vidit J/AppData/Local/Programs/Python/Python311/python.exe' -m fedverify.experiments.run_spectral_fpr_study
++ echo 'exit code: 0'
++ echo '=== [4/4] run_scale_test.py ==='
+=== [4/4] run_scale_test.py ===
++ '/c/Users/Vidit J/AppData/Local/Programs/Python/Python311/python.exe' -m fedverify.experiments.run_scale_test
++ echo 'exit code: 0'
++ echo 'ALL PHASE 2 EXPERIMENTS COMPLETE'
+ALL PHASE 2 EXPERIMENTS COMPLETE

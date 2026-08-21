@@ -63,7 +63,10 @@ def weighted_fedavg(
         weighted_sum = torch.zeros_like(global_dict[key], dtype=torch.float32)
         for update in updates:
             weight = update["num_samples"] / total_samples
-            weighted_sum += update["weights"][key].float() * weight
+            # Client updates come back as CPU tensors (train_round moves the
+            # model to CPU before returning); the global model may live on
+            # CUDA, so align devices before accumulating.
+            weighted_sum += update["weights"][key].float().to(weighted_sum.device) * weight
         global_dict[key] = weighted_sum
 
     return global_dict

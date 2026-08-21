@@ -510,6 +510,9 @@ class ZKVerificationFilter:
         self.verbose = verbose
         self.round_num = 0
         self.total_rejected = 0
+        # Readable after each __call__ -- updated every round for backend metrics.
+        self.last_rejected_ids: list[int] = []
+        self.last_verified_ids: list[int] = []
 
     def __call__(self, updates, global_model):
         """
@@ -535,6 +538,10 @@ class ZKVerificationFilter:
             else:
                 rejected_ids.append((update["client_id"], "INVALID_PROOF"))
                 self.total_rejected += 1
+
+        # Store for external inspection (e.g., backend pipeline router)
+        self.last_rejected_ids = [cid for cid, _ in rejected_ids]
+        self.last_verified_ids = [u["client_id"] for u in verified_updates]
 
         if self.verbose:
             self._print_log(updates, verified_updates, rejected_ids)

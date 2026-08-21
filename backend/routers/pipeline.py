@@ -1,0 +1,214 @@
+"""Live full-pipeline execution endpoint.
+
+Runs the five FedVerify phases in a background thread and streams
+per-step progress through the shared in-memory job store so the React
+dashboard can poll incremental updates while the backend is working.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import torch
+from fastapi import APIRouter
+from pydantic import BaseModel
+
+from backend.jobs import Job, jobs
+from fedverify.contracts.blockchain_bridge import BlockchainBridge
+from fedverify.core import FederatedClient, FederatedServer
+from fedverify.core.attackers import MaliciousClient, pairwise_flip
+from fedverify.core.server import weighted_fedavg
+from fedverify.experiments.run_full_pipeline import CONFIG, load_data, run_traceability_audit
+from fedverify.models import MLPModel
+from fedverify.security import SpectralFilter, ZKVerificationFilter
+
+router = APIRouter(prefix="/api/pipeline", tags=["pipeline"])
+
+REPO_ROOT = Path(__file__).parents[2]
+PIPELINE_DIR = REPO_ROOT / "checkpoints" / "full_pipeline"
+LINEAGE_PATH = PIPELINE_DIR / "lineage.json"
+AUDIT_PATH = PIPELINE_DIR / "traceability_audit.json"
+
+
+class PipelineRunRequest(BaseModel):
+    global_rounds: int = CONFIG["global_rounds"]
+    local_epochs: int = CONFIG["local_epochs"]
+
+
+def _append(job: Job, **payload):
+    job.rows.append(payload)
+
+
+def _load_json(path: Path):
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _run_pipeline(job: Job, req: PipelineRunRequest):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    _append(job, phase=1, stage="setup", status="running", message="Loading FEMNIST data and building the client pool")
+    client_loaders, eval_loader = load_data()
+
+    global_model = MLPModel(
+        input_dim=784,
+        hidden_dim=CONFIG["hidden_dim"],
+        output_dim=10,
+        dropout=CONFIG["dropout"],
+        device=device,
+    )
+
+    malicious_id = CONFIG["malicious_id"]
+    clients = []
+    for client_id, loader in enumerate(client_loaders):
+        client_model = global_model.clone()
+        if client_id == malicious_id:
+            clients.append(
+                MaliciousClient(
+                    client_id=client_id,
+                    dataloader=loader,
+                    fed_model=client_model,
+                    flip_fn=pairwise_flip,
+                    scale_factor=CONFIG["scale_factor"],
+                    enable_zkp=True,
+                )
+            )
+        else:
+            clients.append(
+                FederatedClient(
+                    client_id=client_id,
+                    dataloader=loader,
+                    fed_model=client_model,
+                    enable_zkp=True,
+                )
+            )
+
+    _append(job, phase=2, stage="pipeline", status="running", message="Initializing ZK verification, spectral filtering, and BMLP bridge")
+    spectral_fn = SpectralFilter(
+        base_aggregation_fn=weighted_fedavg,
+        sensitivity=CONFIG["spectral_k"],
+        verbose=False,
+    )
+    zk_filter = ZKVerificationFilter(
+        base_aggregation_fn=spectral_fn,
+        verbose=False,
+    )
+    bridge = BlockchainBridge(
+        spectral_threshold=CONFIG["spectral_k"],
+        minimum_stake=0.1,
+        verbose=False,
+    )
+
+    for client_id in range(len(clients)):
+        bridge.register_client(client_id=client_id, stake=1.0)
+
+    server = FederatedServer(
+        global_model=global_model,
+        clients=clients,
+        eval_dataloader=eval_loader,
+        aggregation_fn=zk_filter,
+        checkpoint_dir=str(PIPELINE_DIR),
+    )
+
+    history = []
+    best_accuracy = 0.0
+
+    _append(job, phase=3, stage="training", status="running", message=f"Running {req.global_rounds} federated rounds with ZK + spectral defenses")
+    for round_num in range(1, req.global_rounds + 1):
+        round_log = server._run_round(
+            round_num=round_num,
+            local_epochs=req.local_epochs,
+            lr=CONFIG["lr"],
+            verbose=False,
+        )
+        server.history.append(round_log)
+        history.append(round_log)
+
+        accuracy = round_log["eval"].get("accuracy", 0.0)
+        loss = round_log["eval"].get("loss", 0.0)
+        best_accuracy = max(best_accuracy, accuracy)
+
+        commit = bridge.commit_model(
+            model_weights=global_model.get_weights(),
+            round_num=round_num,
+            accuracy=accuracy,
+            num_clients=round_log["num_clients"],
+        )
+
+        PIPELINE_DIR.mkdir(parents=True, exist_ok=True)
+        bridge.export_lineage_json(str(LINEAGE_PATH))
+
+        _append(
+            job,
+            phase=4,
+            stage="round",
+            round=round_num,
+            status="running",
+            accuracy=accuracy,
+            loss=loss,
+            zkp_rejected_ids=list(getattr(zk_filter, "last_rejected_ids", [])),
+            spectral_flagged_ids=list(getattr(spectral_fn, "last_flagged_ids", [])),
+            verified_client_ids=list(getattr(zk_filter, "last_verified_ids", [])),
+            bmlp_commit_hash=commit.commit_hash,
+            lineage_length=len(bridge.model_lineage),
+        )
+
+    _append(job, phase=5, stage="audit", status="running", message="Running traceability audit on Verifier.sol")
+    _, integrity_result = run_traceability_audit()
+
+    lineage = _load_json(LINEAGE_PATH) or []
+    audit_json = _load_json(AUDIT_PATH) or []
+    bridge_stats = bridge.get_statistics()
+
+    result = {
+        "final_accuracy": history[-1]["eval"].get("accuracy", 0.0) if history else None,
+        "best_accuracy": best_accuracy,
+        "history": history,
+        "bridge_stats": bridge_stats,
+        "lineage": lineage,
+        "traceability_audit": audit_json,
+        "traceability_summary": {
+            "entries": len(audit_json),
+            "verified": sum(1 for row in audit_json if row.get("integrity_status") == "VERIFIED"),
+            "broken": sum(1 for row in audit_json if row.get("integrity_status") == "BROKEN"),
+            "integrity_ok": bool(integrity_result["is_valid"]) if integrity_result else None,
+        },
+    }
+
+    _append(
+        job,
+        phase=5,
+        stage="complete",
+        status="done",
+        message="Full pipeline completed",
+        final_accuracy=result["final_accuracy"],
+        audit_entries=len(audit_json),
+        lineage_length=len(lineage),
+    )
+
+    return result
+
+
+@router.post("/run")
+def run_pipeline(req: PipelineRunRequest = PipelineRunRequest()):
+    job_id = jobs.start("pipeline_run", lambda job: _run_pipeline(job, req))
+    return {"job_id": job_id}
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: str):
+    job = jobs.get(job_id)
+    if job is None:
+        return {"status": "not_found"}
+    return {
+        "status": job.status,
+        "kind": job.kind,
+        "rows": job.rows,
+        "result": job.result,
+        "error": job.error,
+    }

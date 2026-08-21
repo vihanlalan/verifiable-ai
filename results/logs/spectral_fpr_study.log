@@ -1,0 +1,368 @@
+
+  Device: CUDA
+
+[seed=0 k=1.5 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,716   digit-1 (16% of samples)
+  1             1,446   digit-1 (20% of samples)
+  2             1,522   digit-3 (17% of samples)
+  3             1,509   digit-8 (15% of samples)
+  4             1,525   digit-0 (18% of samples)
+  -> 10 flags recorded
+
+[seed=0 k=1.5 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,716   digit-1 (16% of samples)
+  1             1,446   digit-1 (20% of samples)
+  2             1,522   digit-3 (17% of samples)
+  3             1,509   digit-8 (15% of samples)
+  4             1,525   digit-0 (18% of samples)
+  -> 5 flags recorded
+
+[seed=0 k=2.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,716   digit-1 (16% of samples)
+  1             1,446   digit-1 (20% of samples)
+  2             1,522   digit-3 (17% of samples)
+  3             1,509   digit-8 (15% of samples)
+  4             1,525   digit-0 (18% of samples)
+  -> 10 flags recorded
+
+[seed=0 k=2.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,716   digit-1 (16% of samples)
+  1             1,446   digit-1 (20% of samples)
+  2             1,522   digit-3 (17% of samples)
+  3             1,509   digit-8 (15% of samples)
+  4             1,525   digit-0 (18% of samples)
+  -> 5 flags recorded
+
+[seed=0 k=3.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,716   digit-1 (16% of samples)
+  1             1,446   digit-1 (20% of samples)
+  2             1,522   digit-3 (17% of samples)
+  3             1,509   digit-8 (15% of samples)
+  4             1,525   digit-0 (18% of samples)
+  -> 10 flags recorded
+
+[seed=0 k=3.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,716   digit-1 (16% of samples)
+  1             1,446   digit-1 (20% of samples)
+  2             1,522   digit-3 (17% of samples)
+  3             1,509   digit-8 (15% of samples)
+  4             1,525   digit-0 (18% of samples)
+  -> 4 flags recorded
+
+[seed=1 k=1.5 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,636   digit-0 (18% of samples)
+  1             1,563   digit-6 (19% of samples)
+  2             1,597   digit-7 (20% of samples)
+  3             1,640   digit-7 (27% of samples)
+  4             1,642   digit-3 (21% of samples)
+  -> 0 flags recorded
+
+[seed=1 k=1.5 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,636   digit-0 (18% of samples)
+  1             1,563   digit-6 (19% of samples)
+  2             1,597   digit-7 (20% of samples)
+  3             1,640   digit-7 (27% of samples)
+  4             1,642   digit-3 (21% of samples)
+  -> 6 flags recorded
+
+[seed=1 k=2.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,636   digit-0 (18% of samples)
+  1             1,563   digit-6 (19% of samples)
+  2             1,597   digit-7 (20% of samples)
+  3             1,640   digit-7 (27% of samples)
+  4             1,642   digit-3 (21% of samples)
+  -> 3 flags recorded
+
+[seed=1 k=2.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,636   digit-0 (18% of samples)
+  1             1,563   digit-6 (19% of samples)
+  2             1,597   digit-7 (20% of samples)
+  3             1,640   digit-7 (27% of samples)
+  4             1,642   digit-3 (21% of samples)
+  -> 5 flags recorded
+
+[seed=1 k=3.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,636   digit-0 (18% of samples)
+  1             1,563   digit-6 (19% of samples)
+  2             1,597   digit-7 (20% of samples)
+  3             1,640   digit-7 (27% of samples)
+  4             1,642   digit-3 (21% of samples)
+  -> 0 flags recorded
+
+[seed=1 k=3.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,636   digit-0 (18% of samples)
+  1             1,563   digit-6 (19% of samples)
+  2             1,597   digit-7 (20% of samples)
+  3             1,640   digit-7 (27% of samples)
+  4             1,642   digit-3 (21% of samples)
+  -> 5 flags recorded
+
+[seed=2 k=1.5 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,673   digit-5 (15% of samples)
+  1             1,745   digit-6 (28% of samples)
+  2             1,576   digit-8 (22% of samples)
+  3             1,479   digit-0 (30% of samples)
+  4             1,667   digit-6 (17% of samples)
+  -> 7 flags recorded
+
+[seed=2 k=1.5 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,673   digit-5 (15% of samples)
+  1             1,745   digit-6 (28% of samples)
+  2             1,576   digit-8 (22% of samples)
+  3             1,479   digit-0 (30% of samples)
+  4             1,667   digit-6 (17% of samples)
+  -> 3 flags recorded
+
+[seed=2 k=2.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,673   digit-5 (15% of samples)
+  1             1,745   digit-6 (28% of samples)
+  2             1,576   digit-8 (22% of samples)
+  3             1,479   digit-0 (30% of samples)
+  4             1,667   digit-6 (17% of samples)
+  -> 1 flags recorded
+
+[seed=2 k=2.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,673   digit-5 (15% of samples)
+  1             1,745   digit-6 (28% of samples)
+  2             1,576   digit-8 (22% of samples)
+  3             1,479   digit-0 (30% of samples)
+  4             1,667   digit-6 (17% of samples)
+  -> 2 flags recorded
+
+[seed=2 k=3.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,673   digit-5 (15% of samples)
+  1             1,745   digit-6 (28% of samples)
+  2             1,576   digit-8 (22% of samples)
+  3             1,479   digit-0 (30% of samples)
+  4             1,667   digit-6 (17% of samples)
+  -> 1 flags recorded
+
+[seed=2 k=3.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,673   digit-5 (15% of samples)
+  1             1,745   digit-6 (28% of samples)
+  2             1,576   digit-8 (22% of samples)
+  3             1,479   digit-0 (30% of samples)
+  4             1,667   digit-6 (17% of samples)
+  -> 2 flags recorded
+
+[seed=3 k=1.5 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,653   digit-8 (16% of samples)
+  1             1,639   digit-9 (20% of samples)
+  2             1,455   digit-8 (17% of samples)
+  3             1,543   digit-8 (15% of samples)
+  4             1,629   digit-4 (26% of samples)
+  -> 5 flags recorded
+
+[seed=3 k=1.5 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,653   digit-8 (16% of samples)
+  1             1,639   digit-9 (20% of samples)
+  2             1,455   digit-8 (17% of samples)
+  3             1,543   digit-8 (15% of samples)
+  4             1,629   digit-4 (26% of samples)
+  -> 5 flags recorded
+
+[seed=3 k=2.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,653   digit-8 (16% of samples)
+  1             1,639   digit-9 (20% of samples)
+  2             1,455   digit-8 (17% of samples)
+  3             1,543   digit-8 (15% of samples)
+  4             1,629   digit-4 (26% of samples)
+  -> 5 flags recorded
+
+[seed=3 k=2.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,653   digit-8 (16% of samples)
+  1             1,639   digit-9 (20% of samples)
+  2             1,455   digit-8 (17% of samples)
+  3             1,543   digit-8 (15% of samples)
+  4             1,629   digit-4 (26% of samples)
+  -> 5 flags recorded
+
+[seed=3 k=3.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,653   digit-8 (16% of samples)
+  1             1,639   digit-9 (20% of samples)
+  2             1,455   digit-8 (17% of samples)
+  3             1,543   digit-8 (15% of samples)
+  4             1,629   digit-4 (26% of samples)
+  -> 5 flags recorded
+
+[seed=3 k=3.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,653   digit-8 (16% of samples)
+  1             1,639   digit-9 (20% of samples)
+  2             1,455   digit-8 (17% of samples)
+  3             1,543   digit-8 (15% of samples)
+  4             1,629   digit-4 (26% of samples)
+  -> 4 flags recorded
+
+[seed=4 k=1.5 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,541   digit-3 (21% of samples)
+  1             1,580   digit-3 (17% of samples)
+  2             1,541   digit-4 (21% of samples)
+  3             1,505   digit-2 (19% of samples)
+  4             1,619   digit-3 (21% of samples)
+  -> 10 flags recorded
+
+[seed=4 k=1.5 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,541   digit-3 (21% of samples)
+  1             1,580   digit-3 (17% of samples)
+  2             1,541   digit-4 (21% of samples)
+  3             1,505   digit-2 (19% of samples)
+  4             1,619   digit-3 (21% of samples)
+  -> 6 flags recorded
+
+[seed=4 k=2.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,541   digit-3 (21% of samples)
+  1             1,580   digit-3 (17% of samples)
+  2             1,541   digit-4 (21% of samples)
+  3             1,505   digit-2 (19% of samples)
+  4             1,619   digit-3 (21% of samples)
+  -> 9 flags recorded
+
+[seed=4 k=2.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,541   digit-3 (21% of samples)
+  1             1,580   digit-3 (17% of samples)
+  2             1,541   digit-4 (21% of samples)
+  3             1,505   digit-2 (19% of samples)
+  4             1,619   digit-3 (21% of samples)
+  -> 5 flags recorded
+
+[seed=4 k=3.0 attacked=False] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,541   digit-3 (21% of samples)
+  1             1,580   digit-3 (17% of samples)
+  2             1,541   digit-4 (21% of samples)
+  3             1,505   digit-2 (19% of samples)
+  4             1,619   digit-3 (21% of samples)
+  -> 10 flags recorded
+
+[seed=4 k=3.0 attacked=True] running...
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=5  writers_per_client=40
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,541   digit-3 (21% of samples)
+  1             1,580   digit-3 (17% of samples)
+  2             1,541   digit-4 (21% of samples)
+  3             1,505   digit-2 (19% of samples)
+  4             1,619   digit-3 (21% of samples)
+  -> 6 flags recorded
+
+Wrote 154 flag events to ./results/spectral_fpr_study.csv
+  k=1.5: FPR=0.256  TPR=0.880
+  k=2.0: FPR=0.224  TPR=0.840
+  k=3.0: FPR=0.208  TPR=0.800
+exit code: 0

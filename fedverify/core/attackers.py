@@ -169,6 +169,10 @@ class MaliciousClient(FederatedClient):
             shuffle     = True,
             num_workers = original_loader.num_workers,
             pin_memory  = original_loader.pin_memory,
+            # Must match the original loader's drop_last, or a stray final
+            # batch of size 1 can crash BatchNorm1d during training even
+            # when the caller explicitly set drop_last=True upstream.
+            drop_last   = getattr(original_loader, "drop_last", False),
         )
 
     def train(
@@ -267,8 +271,12 @@ class MaliciousClient(FederatedClient):
         """
         scaled = {}
         for key in global_w:
-            delta = local_w[key].float() - global_w[key].float()
-            scaled[key] = global_w[key].float() + scale * delta
+            # local_w comes back from train_round() as CPU tensors even when
+            # the model trains on CUDA; global_w may still be on CUDA, so
+            # align devices before the delta computation.
+            global_val = global_w[key].float().to(local_w[key].device)
+            delta = local_w[key].float() - global_val
+            scaled[key] = global_val + scale * delta
         return scaled
 
     @staticmethod
@@ -314,14 +322,19 @@ class MaliciousClient(FederatedClient):
                     break
 
         if final_weight_key is not None and final_bias_key is not None:
-            weight_delta = (local_weights[final_weight_key] - global_weights[final_weight_key]).detach().clone()
-            bias_delta = (local_weights[final_bias_key] - global_weights[final_bias_key]).detach().clone()
+            # local_weights is CPU (train_round always returns CPU tensors);
+            # global_weights may still be on CUDA -- align devices first.
+            global_weight_val = global_weights[final_weight_key].to(local_weights[final_weight_key].device)
+            global_bias_val = global_weights[final_bias_key].to(local_weights[final_bias_key].device)
+
+            weight_delta = (local_weights[final_weight_key] - global_weight_val).detach().clone()
+            bias_delta = (local_weights[final_bias_key] - global_bias_val).detach().clone()
 
             target_strength = float(boost_factor) * 0.15
             source_strength = float(boost_factor) * 0.10
 
-            attacked[final_weight_key] = global_weights[final_weight_key].clone() + weight_delta * 1.0
-            attacked[final_bias_key] = global_weights[final_bias_key].clone() + bias_delta * 1.0
+            attacked[final_weight_key] = global_weight_val.clone() + weight_delta * 1.0
+            attacked[final_bias_key] = global_bias_val.clone() + bias_delta * 1.0
 
             attacked[final_weight_key][target_label] += target_strength
             attacked[final_weight_key][source_label] -= source_strength

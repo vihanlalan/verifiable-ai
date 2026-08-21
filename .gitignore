@@ -33,3 +33,14 @@ Thumbs.db
 
 # Node
 node_modules/
+
+# circom/snarkjs generated build artifacts (zkey, ptau, wasm, r1cs --
+# large binaries, fully reproducible via fedverify/security/circuits/README.md)
+/fedverify/security/circuits/build/
+
+# vendored circom compiler binary (downloaded, see circuits/README.md)
+/tools/
+
+# scratch benchmarking / diagnostic artifacts
+/bench_tmp/
+/results/*_combined.json

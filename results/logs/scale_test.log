@@ -1,0 +1,365 @@
+
+  Device: CUDA
+
+  FEMNISTPartitioner  strategy=writer-partitioned  clients=20  writers_per_client=30
+  Client      Samples   Dominant class (plurality)
+  ---------------------------------------------
+  0             1,295   digit-1 (17% of samples)
+  1             1,186   digit-1 (18% of samples)
+  2             1,202   digit-9 (20% of samples)
+  3             1,117   digit-9 (15% of samples)
+  4             1,248   digit-7 (19% of samples)
+  5             1,104   digit-9 (17% of samples)
+  6             1,071   digit-7 (18% of samples)
+  7             1,335   digit-0 (19% of samples)
+  8             1,329   digit-9 (16% of samples)
+  9             1,215   digit-1 (20% of samples)
+  10            1,200   digit-0 (19% of samples)
+  11            1,155   digit-7 (24% of samples)
+  12            1,157   digit-4 (18% of samples)
+  13            1,218   digit-8 (19% of samples)
+  14            1,186   digit-7 (17% of samples)
+  15            1,234   digit-2 (21% of samples)
+  16            1,226   digit-5 (15% of samples)
+  17            1,209   digit-4 (23% of samples)
+  18            1,089   digit-2 (18% of samples)
+  19            1,232   digit-8 (21% of samples)
+
+#################################################################
+  SCALE TEST -- plain_fedavg  (N=20, malicious=[0, 1, 2])
+#################################################################
+  Round 1: accuracy=0.7146
+  Round 2: accuracy=0.8305
+  Round 3: accuracy=0.8692
+  Round 4: accuracy=0.8869
+  Round 5: accuracy=0.8977
+
+#################################################################
+  SCALE TEST -- spectral  (N=20, malicious=[0, 1, 2])
+#################################################################
+
+  +- SpectralFilter -- Round 1 ------------------
+  |  Threshold : 1.9276
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          3.1139       FAIL DROPPED
+  |  1          0.1877       OK passed
+  |  2          0.1657       OK passed
+  |  3          1.9299       FAIL DROPPED
+  |  4          0.7845       OK passed
+  |  5          1.9438       FAIL DROPPED
+  |  6          3.4192       FAIL DROPPED
+  |  7          2.6043       FAIL DROPPED
+  |  8          2.5792       FAIL DROPPED
+  |  9          0.5597       OK passed
+  |  10         0.3318       OK passed
+  |  11         0.4185       OK passed
+  |  12         0.4851       OK passed
+  |  13         1.0044       OK passed
+  |  14         0.6807       OK passed
+  |  15         1.0477       OK passed
+  |  16         0.7991       OK passed
+  |  17         0.6179       OK passed
+  |  18         2.0229       FAIL DROPPED
+  |  19         0.8298       OK passed
+  |  Flagged clients: [0, 3, 5, 6, 7, 8, 18]
+  +--------------------------------------------
+
+  Round 1: accuracy=0.7369
+
+  +- SpectralFilter -- Round 2 ------------------
+  |  Threshold : 1.6848
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          4.5748       FAIL DROPPED
+  |  1          1.1940       OK passed
+  |  2          1.1006       OK passed
+  |  3          1.7229       FAIL DROPPED
+  |  4          0.3857       OK passed
+  |  5          1.8843       FAIL DROPPED
+  |  6          2.9829       FAIL DROPPED
+  |  7          1.6867       FAIL DROPPED
+  |  8          1.7292       FAIL DROPPED
+  |  9          0.6236       OK passed
+  |  10         0.5603       OK passed
+  |  11         0.7355       OK passed
+  |  12         0.6253       OK passed
+  |  13         0.3938       OK passed
+  |  14         0.7133       OK passed
+  |  15         0.5208       OK passed
+  |  16         0.3140       OK passed
+  |  17         0.6975       OK passed
+  |  18         1.8432       FAIL DROPPED
+  |  19         0.4893       OK passed
+  |  Flagged clients: [0, 3, 5, 6, 7, 8, 18]
+  +--------------------------------------------
+
+  Round 2: accuracy=0.8431
+
+  +- SpectralFilter -- Round 3 ------------------
+  |  Threshold : 1.9712
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          5.6841       FAIL DROPPED
+  |  1          2.6257       FAIL DROPPED
+  |  2          2.8109       FAIL DROPPED
+  |  3          1.3079       OK passed
+  |  4          0.3166       OK passed
+  |  5          1.5718       OK passed
+  |  6          2.2006       FAIL DROPPED
+  |  7          0.6884       OK passed
+  |  8          0.6818       OK passed
+  |  9          0.8860       OK passed
+  |  10         0.6530       OK passed
+  |  11         0.8597       OK passed
+  |  12         0.7339       OK passed
+  |  13         0.3152       OK passed
+  |  14         0.8937       OK passed
+  |  15         0.0185       OK passed
+  |  16         0.3997       OK passed
+  |  17         0.7285       OK passed
+  |  18         1.5145       OK passed
+  |  19         0.0912       OK passed
+  |  Flagged clients: [0, 1, 2, 6]
+  +--------------------------------------------
+
+  Round 3: accuracy=0.8905
+
+  +- SpectralFilter -- Round 4 ------------------
+  |  Threshold : 2.8234
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          5.6843       FAIL DROPPED
+  |  1          1.8293       OK passed
+  |  2          1.6075       OK passed
+  |  3          1.5693       OK passed
+  |  4          0.1093       OK passed
+  |  5          1.6961       OK passed
+  |  6          2.5755       OK passed
+  |  7          1.2047       OK passed
+  |  8          1.1753       OK passed
+  |  9          0.8574       OK passed
+  |  10         0.5685       OK passed
+  |  11         0.7838       OK passed
+  |  12         0.7334       OK passed
+  |  13         0.1143       OK passed
+  |  14         0.8842       OK passed
+  |  15         0.2711       OK passed
+  |  16         0.0283       OK passed
+  |  17         0.7676       OK passed
+  |  18         1.7260       OK passed
+  |  19         0.1944       OK passed
+  |  Flagged clients: [0]
+  +--------------------------------------------
+
+  Round 4: accuracy=0.9019
+
+  +- SpectralFilter -- Round 5 ------------------
+  |  Threshold : 1.7945
+  |  Client     Score        Status    
+  |  --------------------------------
+  |  0          7.7257       FAIL DROPPED
+  |  1          4.6949       FAIL DROPPED
+  |  2          3.6357       FAIL DROPPED
+  |  3          1.0723       OK passed
+  |  4          0.7599       OK passed
+  |  5          1.5561       OK passed
+  |  6          1.8008       FAIL DROPPED
+  |  7          0.3555       OK passed
+  |  8          0.1160       OK passed
+  |  9          1.1942       OK passed
+  |  10         0.6732       OK passed
+  |  11         1.1215       OK passed
+  |  12         1.0047       OK passed
+  |  13         0.8744       OK passed
+  |  14         1.1426       OK passed
+  |  15         0.6010       OK passed
+  |  16         0.8957       OK passed
+  |  17         1.0208       OK passed
+  |  18         1.2797       OK passed
+  |  19         0.5878       OK passed
+  |  Flagged clients: [0, 1, 2, 6]
+  +--------------------------------------------
+
+  Round 5: accuracy=0.9137
+
+#################################################################
+  SCALE TEST -- krum  (N=20, malicious=[0, 1, 2])
+#################################################################
+
+  +- Krum(f=3, m=1) -- Round 1 ------------------
+  |  Client     Score          Selected  
+  |  ----------------------------------
+  |  0          427.3254       -
+  |  1          278.4235       -
+  |  2          247.8505       -
+  |  3          149.8466       -
+  |  4          142.4943       -
+  |  5          143.2502       -
+  |  6          240.9093       -
+  |  7          247.3716       -
+  |  8          224.5938       -
+  |  9          122.9126       -
+  |  10         131.3694       -
+  |  11         129.0361       -
+  |  12         120.2980       OK SELECTED
+  |  13         172.9496       -
+  |  14         121.1322       -
+  |  15         148.1338       -
+  |  16         138.2656       -
+  |  17         123.0671       -
+  |  18         164.9668       -
+  |  19         149.8752       -
+  +--------------------------------------------
+
+  Round 1: accuracy=0.6507
+
+  +- Krum(f=3, m=1) -- Round 2 ------------------
+  |  Client     Score          Selected  
+  |  ----------------------------------
+  |  0          308.3090       -
+  |  1          161.8918       -
+  |  2          160.0829       -
+  |  3          104.7230       -
+  |  4          85.9863        -
+  |  5          95.6178        -
+  |  6          190.8578       -
+  |  7          163.0710       -
+  |  8          149.6500       -
+  |  9          75.1250        -
+  |  10         84.8278        -
+  |  11         75.8024        -
+  |  12         65.7981        OK SELECTED
+  |  13         91.8427        -
+  |  14         66.0164        -
+  |  15         84.4335        -
+  |  16         86.5143        -
+  |  17         73.9200        -
+  |  18         96.6321        -
+  |  19         80.7725        -
+  +--------------------------------------------
+
+  Round 2: accuracy=0.7517
+
+  +- Krum(f=3, m=1) -- Round 3 ------------------
+  |  Client     Score          Selected  
+  |  ----------------------------------
+  |  0          347.0911       -
+  |  1          198.9581       -
+  |  2          199.6864       -
+  |  3          113.0725       -
+  |  4          88.5977        -
+  |  5          100.6299       -
+  |  6          197.0223       -
+  |  7          165.9403       -
+  |  8          160.7867       -
+  |  9          77.1683        -
+  |  10         80.4349        -
+  |  11         82.0953        -
+  |  12         76.0479        -
+  |  13         88.0387        -
+  |  14         71.2164        OK SELECTED
+  |  15         90.9451        -
+  |  16         90.5941        -
+  |  17         79.1940        -
+  |  18         102.4531       -
+  |  19         80.7992        -
+  +--------------------------------------------
+
+  Round 3: accuracy=0.8656
+
+  +- Krum(f=3, m=1) -- Round 4 ------------------
+  |  Client     Score          Selected  
+  |  ----------------------------------
+  |  0          351.3350       -
+  |  1          208.9270       -
+  |  2          221.1323       -
+  |  3          114.0848       -
+  |  4          99.2021        -
+  |  5          103.2380       -
+  |  6          202.0106       -
+  |  7          174.4089       -
+  |  8          163.6392       -
+  |  9          89.4185        -
+  |  10         90.3311        -
+  |  11         82.6748        -
+  |  12         75.9056        -
+  |  13         95.2063        -
+  |  14         73.3871        OK SELECTED
+  |  15         101.1802       -
+  |  16         96.4174        -
+  |  17         84.0792        -
+  |  18         110.8152       -
+  |  19         90.8612        -
+  +--------------------------------------------
+
+  Round 4: accuracy=0.8880
+
+  +- Krum(f=3, m=1) -- Round 5 ------------------
+  |  Client     Score          Selected  
+  |  ----------------------------------
+  |  0          616.2698       -
+  |  1          295.3827       -
+  |  2          251.1196       -
+  |  3          121.6996       -
+  |  4          100.6307       -
+  |  5          109.9963       -
+  |  6          212.1522       -
+  |  7          182.3274       -
+  |  8          166.3079       -
+  |  9          94.7413        -
+  |  10         86.8032        -
+  |  11         85.4924        -
+  |  12         80.8597        -
+  |  13         99.3345        -
+  |  14         74.1147        OK SELECTED
+  |  15         101.4821       -
+  |  16         92.6611        -
+  |  17         86.4285        -
+  |  18         112.9287       -
+  |  19         87.4358        -
+  +--------------------------------------------
+
+  Round 5: accuracy=0.8919
+
+#################################################################
+  SCALE TEST -- trimmed_mean  (N=20, malicious=[0, 1, 2])
+#################################################################
+  [TrimmedMean R1] n=20, f=3, kept 14/20 values per coordinate
+  Round 1: accuracy=0.7240
+  [TrimmedMean R2] n=20, f=3, kept 14/20 values per coordinate
+  Round 2: accuracy=0.8563
+  [TrimmedMean R3] n=20, f=3, kept 14/20 values per coordinate
+  Round 3: accuracy=0.8886
+  [TrimmedMean R4] n=20, f=3, kept 14/20 values per coordinate
+  Round 4: accuracy=0.9037
+  [TrimmedMean R5] n=20, f=3, kept 14/20 values per coordinate
+  Round 5: accuracy=0.9131
+
+#################################################################
+  SCALE TEST -- bulyan  (N=20, malicious=[0, 1, 2])
+#################################################################
+  [Bulyan R1] n=20, f=3, theta=14, candidates=[12, 11, 14, 10, 16, 17, 15, 5, 4, 19, 18, 13, 2, 3], kept 8/14 per coordinate after trim
+  Round 1: accuracy=0.7604
+  [Bulyan R2] n=20, f=3, theta=14, candidates=[12, 14, 11, 10, 16, 9, 17, 19, 15, 5, 13, 18, 8, 1], kept 8/14 per coordinate after trim
+  Round 2: accuracy=0.8394
+  [Bulyan R3] n=20, f=3, theta=14, candidates=[12, 14, 11, 10, 15, 17, 9, 19, 16, 5, 13, 18, 4, 8], kept 8/14 per coordinate after trim
+  Round 3: accuracy=0.8861
+  [Bulyan R4] n=20, f=3, theta=14, candidates=[14, 12, 11, 15, 10, 16, 9, 17, 19, 5, 4, 13, 18, 1], kept 8/14 per coordinate after trim
+  Round 4: accuracy=0.9044
+  [Bulyan R5] n=20, f=3, theta=14, candidates=[14, 12, 11, 19, 9, 10, 17, 16, 15, 5, 13, 4, 18, 7], kept 8/14 per coordinate after trim
+  Round 5: accuracy=0.9129
+
+======================================================================
+  SCALE TEST SUMMARY -- N=20, 3 malicious ([0, 1, 2])
+======================================================================
+  Aggregator        Final Acc   Detection (rounds flagged / total)
+  ------------------------------------------------------------------
+  plain_fedavg         0.8977   c0:0/5, c1:0/5, c2:0/5
+  spectral             0.9137   c0:5/5, c1:2/5, c2:2/5
+  krum                 0.8919   c0:5/5, c1:5/5, c2:5/5
+  trimmed_mean         0.9131   c0:0/5, c1:0/5, c2:0/5
+  bulyan               0.9129   c0:5/5, c1:3/5, c2:4/5
+======================================================================
+
+exit code: 0

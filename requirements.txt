@@ -24,3 +24,16 @@ Flask>=2.0
 streamlit>=1.30
 pandas>=1.5
 matplotlib>=3.7
+
+# 6. Phase 4 — on-chain deployment (fedverify/contracts/onchain_bridge.py)
+# eth-hash[pycryptodome] avoids the default pysha3 backend, which needs a
+# C compiler (Visual C++ Build Tools) to build from source on Windows.
+eth-hash[pycryptodome]
+web3>=7.0
+eth-tester
+py-evm
+
+# 7. Frontend API (backend/) -- serves the React console at frontend/
+fastapi
+uvicorn[standard]
+python-multipart
