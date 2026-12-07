@@ -1,0 +1,94 @@
+{
+  "part_a_same_statement": {
+    "tensor_sumcheck": {
+      "system": "Tensor-SumCheck (this work)",
+      "prover_time_s": 0.002885,
+      "round_check_time_s": 8.5e-05,
+      "opening_check_time_s": 0.022627,
+      "proof_size_bytes_core": 966,
+      "proof_size_bytes_opening": 707,
+      "valid": true
+    },
+    "groth16": {
+      "system": "Groth16 (existing circuit, 91k constraints)",
+      "prover_time_s": 23.360637,
+      "verifier_time_s": 1.46073,
+      "proof_size_bytes": 1022,
+      "valid": true
+    }
+  },
+  "part_b_scaling_sweep": [
+    {
+      "label": "~1K params",
+      "M": 32,
+      "K": 32,
+      "params": 1024,
+      "padded_shape": [
+        32,
+        32,
+        32
+      ],
+      "num_rounds": 5,
+      "prover_time_s": 0.017371,
+      "round_check_time_s": 0.000405,
+      "opening_check_time_s": 0.03525,
+      "proof_size_bytes_core": 1748,
+      "proof_size_bytes_opening": 86036,
+      "valid": true
+    },
+    {
+      "label": "~10K params",
+      "M": 100,
+      "K": 100,
+      "params": 10000,
+      "padded_shape": [
+        32,
+        128,
+        128
+      ],
+      "num_rounds": 5,
+      "prover_time_s": 0.056309,
+      "round_check_time_s": 0.000143,
+      "opening_check_time_s": 0.022877,
+      "proof_size_bytes_core": 1749,
+      "proof_size_bytes_opening": 276528,
+      "valid": true
+    },
+    {
+      "label": "~100K params",
+      "M": 316,
+      "K": 316,
+      "params": 99856,
+      "padded_shape": [
+        32,
+        512,
+        512
+      ],
+      "num_rounds": 5,
+      "prover_time_s": 0.312138,
+      "round_check_time_s": 0.000185,
+      "opening_check_time_s": 0.120096,
+      "proof_size_bytes_core": 1758,
+      "proof_size_bytes_opening": 897564,
+      "valid": true
+    },
+    {
+      "label": "~1M params",
+      "M": 1000,
+      "K": 1000,
+      "params": 1000000,
+      "padded_shape": [
+        32,
+        1024,
+        1024
+      ],
+      "num_rounds": 5,
+      "prover_time_s": 2.39994,
+      "round_check_time_s": 0.000208,
+      "opening_check_time_s": 1.194633,
+      "proof_size_bytes_core": 1762,
+      "proof_size_bytes_opening": 2726185,
+      "valid": true
+    }
+  ]
+}

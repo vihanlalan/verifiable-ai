@@ -169,7 +169,7 @@ class FederatedServer:
         total_train_time = 0.0
 
         for client in self.clients:
-            update = client.train(global_weights, local_epochs, lr)
+            update = client.train(global_weights, local_epochs, lr, round_num=round_num)
             client_updates.append(update)
             total_train_time += update["train_time_s"]
 

@@ -1,0 +1,95 @@
+{
+  "assumptions": {
+    "l1_gwei": 25.0,
+    "l2_exec_gwei": 0.1,
+    "l2_l1_data_fee_usd_per_tx": 0.02,
+    "eth_usd": 3000.0
+  },
+  "operations": [
+    {
+      "operation": "Deploy Groth16Verifier",
+      "gas_used": 406898,
+      "latency_s": 0.2538,
+      "l1_cost_usd": 30.5174,
+      "l2_cost_usd": 0.1421
+    },
+    {
+      "operation": "Deploy FedVerifyJudge",
+      "gas_used": 1435031,
+      "latency_s": 0.168,
+      "l1_cost_usd": 107.6273,
+      "l2_cost_usd": 0.4505
+    },
+    {
+      "operation": "registerClient (0x2B5AD5c4...)",
+      "gas_used": 118232,
+      "latency_s": 0.1946,
+      "l1_cost_usd": 8.8674,
+      "l2_cost_usd": 0.0555
+    },
+    {
+      "operation": "registerClient (0x6813Eb93...)",
+      "gas_used": 101132,
+      "latency_s": 0.1945,
+      "l1_cost_usd": 7.5849,
+      "l2_cost_usd": 0.0503
+    },
+    {
+      "operation": "submitUpdate (0x2B5AD5c4...)",
+      "gas_used": 169868,
+      "latency_s": 0.2461,
+      "l1_cost_usd": 12.7401,
+      "l2_cost_usd": 0.071
+    },
+    {
+      "operation": "submitUpdateWithSnarkProof (0x6813Eb93...)",
+      "gas_used": 387712,
+      "latency_s": 40.915,
+      "l1_cost_usd": 29.0784,
+      "l2_cost_usd": 0.1363
+    },
+    {
+      "operation": "verifyParameterProof(depth=4)",
+      "gas_used": 29860,
+      "latency_s": 0.1166,
+      "l1_cost_usd": 2.2395,
+      "l2_cost_usd": 0.029
+    },
+    {
+      "operation": "verifyParameterProof(depth=8)",
+      "gas_used": 35010,
+      "latency_s": 0.1352,
+      "l1_cost_usd": 2.6258,
+      "l2_cost_usd": 0.0305
+    },
+    {
+      "operation": "verifyParameterProof(depth=12)",
+      "gas_used": 40100,
+      "latency_s": 0.2311,
+      "l1_cost_usd": 3.0075,
+      "l2_cost_usd": 0.032
+    },
+    {
+      "operation": "verifyParameterProof(depth=16)",
+      "gas_used": 45190,
+      "latency_s": 0.2802,
+      "l1_cost_usd": 3.3893,
+      "l2_cost_usd": 0.0336
+    },
+    {
+      "operation": "commitModel",
+      "gas_used": 208100,
+      "latency_s": 0.1491,
+      "l1_cost_usd": 15.6075,
+      "l2_cost_usd": 0.0824
+    },
+    {
+      "operation": "slashClient (0x6813Eb93...)",
+      "gas_used": 39786,
+      "latency_s": 0.1831,
+      "l1_cost_usd": 2.984,
+      "l2_cost_usd": 0.0319
+    }
+  ],
+  "groth16_onchain_available": true
+}

@@ -1,31 +1,33 @@
 """
 fedverify/data/femnist.py
 
-FEMNIST (Federated EMNIST) writer-partitioned data loader for FedVerify.
+Synthetic writer-simulation partitioner for EMNIST-digits.
 
 Motivation
 ----------
-Dirichlet(alpha=0.5) is a purely synthetic non-IID construction. FEMNIST
-(from the LEAF benchmark, Caldas et al. 2018) is the standard replacement:
-it partitions EMNIST by the *writer* of each digit/character, so every
-client's data distribution is genuinely skewed by real handwriting variation.
+Dirichlet(alpha=0.5) is a purely synthetic non-IID construction. To create
+more realistic heterogeneous partitions, this module constructs *synthetic
+writer profiles* whose class-skew statistics approximate those reported for
+the LEAF FEMNIST benchmark (Caldas et al. 2018). This is NOT a reproduction
+of the actual LEAF pipeline, and does NOT use real NIST Special Database 19
+writer IDs.
 
 Implementation
 --------------
-This module reproduces the LEAF FEMNIST structure using
-`torchvision.datasets.EMNIST` (split='digits', 280,000 train samples,
-10 classes, same 28x28 grayscale format as MNIST -- zero model changes
+Uses `torchvision.datasets.EMNIST` (split='digits', 280,000 train samples,
+10 classes, same 28×28 grayscale format as MNIST — zero model changes
 required) without requiring the LEAF bash pipeline (which is Linux-only
 and not portable to Windows).
 
-Writer simulation strategy (matching LEAF FEMNIST empirical statistics):
-  - Each simulated writer has ONE dominant digit class  (~72% of samples)
+Synthetic writer profile construction:
+  - Each synthetic writer has ONE dominant digit class  (~72% of samples)
   - One secondary class                                 (~20% of samples)
   - Small tail from other classes                       (~8%  of samples)
-  - 20-60 samples per writer (LEAF mean ~35, std ~15)
+  - 20–60 samples per writer (LEAF mean ≈ 35, std ≈ 15)
 
-This two-level non-IID structure (class skew + quantity skew) matches
-what LEAF produces from the NIST Special Database 19 writer metadata.
+This two-level non-IID structure (class skew + quantity skew) is designed
+to approximate the empirical statistics of LEAF FEMNIST without relying on
+the actual writer metadata from NIST SD19.
 
 Reference:
   Caldas et al., "LEAF: A Benchmark for Federated Settings", 2018.
@@ -48,25 +50,30 @@ from torchvision import datasets, transforms
 
 class FEMNISTPartitioner:
     """
-    Partitions EMNIST into per-writer client datasets that match the
-    LEAF FEMNIST benchmark's writer-based non-IID structure.
+    Partitions EMNIST into per-client datasets using synthetic writer
+    profiles whose class-skew statistics approximate the LEAF FEMNIST
+    benchmark.
 
-    Each simulated writer:
+    **Important**: These are NOT real NIST writer IDs. Each "writer" is
+    a synthetic profile constructed by sampling from class-level index
+    pools with controlled skew ratios.
+
+    Each synthetic writer profile:
       - Has 1 primary digit class  (PRIMARY_RATIO  of their samples)
       - Has 1 secondary class      (SECONDARY_RATIO of their samples)
       - Has small tail from others (remainder)
       - Has between MIN_SAMPLES and MAX_SAMPLES total samples
 
-    Each FL *client* aggregates `writers_per_client` individual writers,
-    preserving the class-skew of the underlying writers while giving
-    each client enough samples for meaningful local training.
-    This matches the real-world setup where an FL node (e.g., a hospital)
-    contributes data from many individual users/writers.
+    Each FL *client* aggregates `writers_per_client` individual synthetic
+    writers, preserving the class-skew of the underlying profiles while
+    giving each client enough samples for meaningful local training.
+    This approximates the real-world setup where an FL node (e.g., a
+    hospital) contributes data from many individual users.
 
-    LEAF FEMNIST empirical statistics this matches:
+    LEAF FEMNIST empirical statistics this approximates:
       - Mean samples/writer : ~35
       - Std  samples/writer : ~15
-      - Writers available   : 3,597  (we sample num_clients x writers_per_client)
+      - Writers available   : 3,597  (we sample num_clients × writers_per_client)
     """
 
     MIN_SAMPLES     = 20

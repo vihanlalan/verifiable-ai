@@ -172,3 +172,71 @@ def gas_report():
         "total_gas": sum(r["gas"] for r in rows),
         "total_latency_s": sum(r["latency_s"] for r in rows),
     }
+
+
+# ---------------------------------------------------------------------------
+# Single-weight audit: parameter-granular Merkle proof checked on-chain
+# ---------------------------------------------------------------------------
+
+_LAYERS = {
+    "output": ("net.9.weight", "Output layer (10 x 128)"),
+    "hidden": ("net.5.weight", "Hidden layer (128 x 128)"),
+}
+_TREE_CACHE = {}
+
+
+def _layer_tree(layer: str):
+    if layer not in _TREE_CACHE:
+        import torch
+        from fedverify.contracts.parameter_merkle import build_layer_merkle_tree
+        from fedverify.models import MLPModel
+
+        torch.manual_seed(0)
+        model = MLPModel(input_dim=784, hidden_dim=128, output_dim=10, dropout=0.2, device=torch.device("cpu"))
+        key, _ = _LAYERS[layer]
+        tensor = model.get_weights()[key]
+        _TREE_CACHE[layer] = (build_layer_merkle_tree(key, tensor), tensor.flatten().tolist())
+    return _TREE_CACHE[layer]
+
+
+class VerifyParamRequest(BaseModel):
+    layer: str = "output"
+    index: int = 42
+    tamper: bool = False  # claim a slightly different value for that weight
+
+
+@router.post("/verify-param")
+def verify_param(req: VerifyParamRequest):
+    from fedverify.contracts.parameter_merkle import _leaf, get_parameter_proof
+
+    if req.layer not in _LAYERS:
+        raise HTTPException(400, f"Unknown layer {req.layer!r}; choose from {sorted(_LAYERS)}")
+    bridge = _bridge()
+    tree, values = _layer_tree(req.layer)
+    if not 0 <= req.index < len(values):
+        raise HTTPException(400, f"index must be in [0, {len(values) - 1}]")
+
+    proof = get_parameter_proof(tree, req.index)
+    true_value = values[req.index]
+    claimed_value = true_value + 0.01 if req.tamper else true_value
+    leaf = _leaf(req.index, claimed_value) if req.tamper else proof["leaf"]
+
+    before = len(bridge.gas_report.rows)
+    ok = bridge.verify_parameter_proof_onchain(
+        tree.root, req.index, leaf, proof["path"],
+        label=f"verifyParameterProof(depth={len(proof['path'])})",
+    )
+    gas = bridge.gas_report.rows[before][1] if len(bridge.gas_report.rows) > before else None
+    return {
+        "layer": req.layer,
+        "layer_label": _LAYERS[req.layer][1],
+        "num_weights": len(values),
+        "index": req.index,
+        "true_value": true_value,
+        "claimed_value": claimed_value,
+        "root": "0x" + tree.root.hex(),
+        "path_length": len(proof["path"]),
+        "path": ["0x" + p.hex() for p in proof["path"]],
+        "verified": bool(ok),
+        "gas_used": gas,
+    }

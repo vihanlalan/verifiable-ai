@@ -67,12 +67,16 @@ JUMPI = 0x57
 SSTORE = 0x55
 
 
-def compile_contract(sol_path: Path) -> dict:
+def compile_contract(sol_path: Path, optimize: bool = False, via_ir: bool = False) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         out_path = Path(tmp) / "combined.json"
+        cmd = ["node", str(COMPILE_SCRIPT), str(sol_path), str(out_path)]
+        if optimize:
+            cmd.append("--optimize")
+        if via_ir:
+            cmd.append("--via-ir")
         result = subprocess.run(
-            ["node", str(COMPILE_SCRIPT), str(sol_path), str(out_path)],
-            capture_output=True, text=True, cwd=str(REPO_ROOT),
+            cmd, capture_output=True, text=True, cwd=str(REPO_ROOT),
         )
         if result.returncode != 0:
             raise RuntimeError(f"solc compilation failed:\n{result.stderr}")
@@ -151,8 +155,9 @@ MUTATION_NODE_TYPES = ("Assignment", "UnaryOperation", "FunctionCall")
 
 def audit(sol_path: Path, contract_name: str, function_name: str,
           gate_text: str, mutation_text: str, verbose: bool = True,
-          gate_scope_modifier: str = None) -> dict:
-    combined = compile_contract(sol_path)
+          gate_scope_modifier: str = None, optimize: bool = False,
+          via_ir: bool = False) -> dict:
+    combined = compile_contract(sol_path, optimize=optimize, via_ir=via_ir)
     source_bytes = sol_path.read_bytes()
     file_name = sol_path.name
     contract_key = f"{file_name}:{contract_name}"

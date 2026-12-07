@@ -17,8 +17,8 @@ export const api = {
   health: () => req('GET', '/health'),
 
   // SNARK
-  circuitInfo: () => req('GET', '/snark/circuit-info'),
   prove: (body) => req('POST', '/snark/prove', body),
+  snarkCompare: (body) => req('POST', '/snark/compare', body),
 
   // Chain
   chainStatus: () => req('GET', '/chain/status'),
@@ -29,9 +29,9 @@ export const api = {
   commitModel: (body) => req('POST', '/chain/commit-model', body),
   slashClient: (body) => req('POST', '/chain/slash-client', body),
   gasReport: () => req('GET', '/chain/gas-report'),
+  verifyParam: (body) => req('POST', '/chain/verify-param', body),
 
   // FL
-  flOptions: () => req('GET', '/fl/options'),
   flRun: (body) => req('POST', '/fl/run', body),
   flJob: (id) => req('GET', `/fl/jobs/${id}`),
 
@@ -40,7 +40,7 @@ export const api = {
   pipelineJob: (id) => req('GET', `/pipeline/jobs/${id}`),
 
   // Results
-  resultsSummary: () => req('GET', '/results/summary'),
+  paperSummary: () => req('GET', '/results/paper-summary'),
 
   // Audit
   runMutationTests: () => req('POST', '/audit/run-mutation-tests'),

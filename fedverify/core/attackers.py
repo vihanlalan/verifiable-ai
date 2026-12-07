@@ -99,7 +99,10 @@ class MaliciousClient(FederatedClient):
 
     The server cannot distinguish this client from honest ones
     at the protocol level -- the return dict has identical structure.
-    Phase 2's SpectralFilter detects it in the weight space.
+    Tensor-SumCheck (Tier 1) correctly ACCEPTS the proof because
+    poisoned SGD is still rank-bounded SGD; detection relies on
+    DW-SVD spectral filtering (Tier 2) to identify statistical
+    outliers in the weight-update distribution.
     """
 
     def __init__(
@@ -136,9 +139,11 @@ class MaliciousClient(FederatedClient):
             source_label : source class for the backdoor trigger.
             target_label : target class to force the model toward.
             attack_name  : human-readable attack name for logging
-            enable_zkp   : if True, generate a (forged) SumCheckGKR proof.
-                           The proof will be invalid because it reflects
-                           poisoned computation -- this is the detection vector.
+            enable_zkp   : if True, generate a SumCheckGKR proof.
+                           The proof is algebraically VALID because
+                           poisoned SGD produces legitimate rank-bounded
+                           gradients -- detection of semantic attacks is
+                           handled by DW-SVD (Tier 2), not Tensor-SumCheck.
         """
         super().__init__(client_id, dataloader, fed_model, enable_zkp=False)
         self.flip_fn      = flip_fn or pairwise_flip
@@ -189,10 +194,11 @@ class MaliciousClient(FederatedClient):
           1. Load global weights (same as honest client)
           2. Train on POISONED data (flipped labels)
           3. Optionally scale the update to amplify the attack
-          4. Generate a FORGED ZK proof (Phase 3)
-             The proof is mathematically valid in structure but
-             reflects the corrupted computation trace, so it will
-             fail the verifier's consistency check.
+          4. Generate a Tensor-SumCheck proof (Phase 3)
+             The proof is ALGEBRAICALLY VALID (rank ≤ batch_size) because
+             poisoned SGD is still valid SGD. Tensor-SumCheck (Tier 1)
+             correctly accepts it. Detection of semantic attacks (label-flip,
+             backdoor, scaling) is the responsibility of DW-SVD (Tier 2).
           5. Return the poisoned update (same dict format)
         """
         # Snapshot global weights for ZKP
@@ -202,7 +208,9 @@ class MaliciousClient(FederatedClient):
         self.fed_model.set_weights(global_weights)
 
         # Sleeper attacker mode: remain honest until the attack round.
-        attack_active = round_num is None or round_num >= self.attack_start_round
+        attack_active = (round_num is None and self.attack_start_round <= 1) or (
+            round_num is not None and round_num >= self.attack_start_round
+        )
         training_loader = self._poisoned_loader if attack_active else self.dataloader
 
         # Train on clean or poisoned data depending on the round
@@ -238,21 +246,28 @@ class MaliciousClient(FederatedClient):
             "weights"     : updated_weights,
             "num_samples" : num_samples,
             "train_time_s": round(elapsed, 3),
+            "lr"          : lr,
         }
 
-        # Phase 3: Generate a ZK proof. If attack_active is True, the proof
-        # is forged from poisoned computation and will fail verification.
+        # Phase 3: Generate a Tensor-SumCheck proof. Because this is real
+        # SGD over a real (albeit poisoned) dataset, the gradient's rank is
+        # genuinely bounded by the batch size, so the proof is
+        # ALGEBRAICALLY VALID and Tensor-SumCheck (Tier 1) will correctly
+        # accept it. This is by design: Tensor-SumCheck verifies
+        # computational structure (batch-bounded bilinear factorization),
+        # NOT semantic data honesty. Detection of label-flip, backdoor,
+        # and scaling attacks is handled by DW-SVD (Tier 2, spectral
+        # filter) which operates on the statistical distribution of
+        # updates across clients.
         if self._zkp_prover is not None:
-            forged_proof = self._zkp_prover.generate_proof(
-                initial_weights = pre_train_weights,
-                final_weights   = updated_weights,
+            claimed_batch_size = max(1, num_samples * local_epochs)
+            proof = self._zkp_prover.generate_proof(
+                initial_weights    = pre_train_weights,
+                final_weights      = updated_weights,
+                claimed_batch_size = claimed_batch_size,
+                lr                 = lr,
             )
-            if attack_active:
-                # Tamper with the proof to simulate a smart attacker who
-                # tries to make the proof look valid but can't perfectly
-                # forge the computation hash (would need the real data)
-                forged_proof = self._tamper_proof(forged_proof)
-            result["zk_proof"] = forged_proof
+            result["zk_proof"] = proof
 
         return result
 
@@ -343,21 +358,12 @@ class MaliciousClient(FederatedClient):
 
         return attacked
 
-    @staticmethod
-    def _tamper_proof(proof: GradientProof) -> GradientProof:
-        """
-        Simulates a smart attacker attempting to forge a valid proof.
-
-        The attacker can produce a structurally valid proof (correct
-        number of rounds, polynomials, etc.) but cannot forge the
-        algebraic consistency because they don't have the real
-        computation trace from honest data.
-
-        We tamper with the claimed_sum to simulate this -- the proof
-        structure looks right but the numbers don't add up.
-        """
-        import random
-        # Corrupt the claimed sum -- this breaks the SumCheck invariant
-        # g_1(0) + g_1(1) will no longer equal claimed_sum
-        proof.claimed_sum *= (1.0 + random.uniform(0.05, 0.15))
-        return proof
+    # NOTE: _tamper_proof was removed. The previous implementation
+    # artificially corrupted the proof's claimed_sum by multiplying a
+    # 254-bit field element by a Python float, which (a) broke field
+    # arithmetic silently and (b) fabricated a detection that
+    # Tensor-SumCheck cannot actually achieve against semantic poisoning.
+    # Poisoned SGD (label-flip, backdoor, scaling) produces algebraically
+    # valid low-rank gradients that Tensor-SumCheck correctly accepts.
+    # Detection of these attacks is the job of DW-SVD (Tier 2).
+    # See the peer review audit for the full analysis.

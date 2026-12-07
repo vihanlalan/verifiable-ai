@@ -4,19 +4,26 @@ const solc = require("solc");
 
 const contractPath = process.argv[2];
 const outPath = process.argv[3];
+const optimize = process.argv.includes("--optimize");
+const viaIR = process.argv.includes("--via-ir");
 const source = fs.readFileSync(contractPath, "utf8");
 const fileName = path.basename(contractPath);
 
+// Optimizer is OFF by default -- the scope limitation we flagged: AST<->EVM
+// traceability assumes a clean 1:1 mapping, which the optimizer's
+// inlining/dead-code-elimination can break. Pass --optimize (optionally
+// with --via-ir) to compile WITH optimization instead, so
+// scripts/mutation_test_judge.py can prove the dominance analysis still
+// holds under the exact conditions where a compiler-introduced bypass is
+// most likely to actually occur.
 const input = {
   language: "Solidity",
   sources: {
     [fileName]: { content: source },
   },
   settings: {
-    // Optimizer OFF deliberately — see the scope limitation we flagged:
-    // AST<->bytecode traceability assumes a clean 1:1 mapping, which the
-    // optimizer's inlining/dead-code-elimination can break.
-    optimizer: { enabled: false, runs: 200 },
+    optimizer: { enabled: optimize, runs: 200 },
+    ...(viaIR ? { viaIR: true } : {}),
     outputSelection: {
       "*": {
         "*": ["evm.bytecode.object", "evm.deployedBytecode.object", "evm.deployedBytecode.sourceMap"],

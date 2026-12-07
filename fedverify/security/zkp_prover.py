@@ -1,32 +1,52 @@
 """
 fedverify/security/zkp_prover.py
 
-Secure Gradient Validation Circuit (SGVC) -- Phase 3 cryptographic layer.
+Secure Gradient Validation Circuit (SGVC 2.0) -- Phase 3 cryptographic
+layer, backed by the real linear-time Tensor-SumCheck engine in
+fedverify/security/tensor_sumcheck.py (FedVerify 2.0 blueprint, Novelty 1).
 
-Implements a simulated SumCheckGKR zero-knowledge proof protocol that
-forces clients to prove they executed backpropagation honestly, without
-revealing their private training data.
+This module previously simulated the SumCheckGKR protocol over a 64-element
+vector of ad hoc statistical moments (sum, sum-of-squares, sum-of-abs) of
+the flattened weight delta -- a heuristic with no real algebraic relationship
+to the SumCheck protocol it claimed to run, and Fiat-Shamir challenges drawn
+as floats in [0,1) rather than field elements. It has been replaced:
 
-Theory:
-  The SumCheck protocol reduces verification of a multi-variate polynomial
-  sum to a sequence of univariate polynomial checks. For a computation
-  trace f(x1,...,x?) representing the forward-pass + loss + backprop:
+  - The "trace" is now a real finite-field multilinear extension of the
+    largest 2D weight tensor's observed transition W_before -> W_after,
+    factorized (via exact SVD) into X, delta such that the tensor
+    contraction identity (W_before - W_after) = X^T @ delta holds exactly,
+    per the blueprint's Sec. II.1-3.
+  - Round polynomials are the correct degree (<=2, three evaluation points),
+    matching a genuine product-SumCheck rather than the old code's
+    (incorrect for a product-of-two-MLEs) degree-1 assumption.
+  - Fiat-Shamir challenges are field elements in F_p (p = BN128 scalar
+    field, shared with this repo's Groth16 circuit), derived via SHA-256,
+    not floats.
 
-    1. Prover claims H = ?_{x?{0,1}^n} f(x1,...,x?)
-    2. Round 1: Prover sends g1(X1) = ?_{x2,...,x?} f(X1, x2,...,x?)
-       Verifier checks g1(0) + g1(1) == H, picks random r1
-    3. Round i: Prover sends g?(X?) = ?_{x??1,...,x?} f(r1,...,r??1, X?, x??1,...,x?)
-       Verifier checks g?(0) + g?(1) == g??1(r??1), picks random r?
-    4. Final: Verifier evaluates f(r1,...,r?) directly (oracle query)
+Two-tier escalation: ZKVerificationFilter now runs Tier 1 (this module's
+SumCheckProver/Verifier -- linear-time, no trusted setup, rank-bounded
+algebraic argument, NOT zero-knowledge) as the default check, and can
+escalate a Tier-1 failure to Tier 2 (fedverify.security.snark_prover's
+Groth16 circuit -- slower, needs a one-time trusted setup, but fully
+sound and genuinely zero-knowledge) when a `tier2_verify_fn` is supplied.
+Tier 2's circuit proves an exact fixed-shape (IN=8,HID=4,OUT=2,BATCH=4)
+quantized SGD step bound to committed (x_batch, y_batch, w0, w1) -- see
+fedverify/security/witness_builder.py -- which is a fundamentally
+different, privacy-sensitive input shape from Tier 1's "just the observed
+weight tensors" statement. Live FederatedClient training (arbitrary MLP/
+GraphSAGE architectures, real epochs over a DataLoader) does not produce
+that fixed-shape witness, so no default `tier2_verify_fn` is wired into
+the live FL pipeline here -- an escalated proof with no Tier 2 verifier
+available is REJECTED (fail-closed), not silently accepted, and counted
+separately in telemetry so this gap is visible rather than hidden.
+fedverify/experiments/run_snark_demo.py demonstrates a real, working Tier
+2 proof/verify round-trip for the statement Tier 2 is actually built for.
 
-  The Fiat-Shamir heuristic replaces the verifier's random challenges
-  with deterministic hashes of the transcript, making the proof
-  non-interactive.
-
-  An honest prover's polynomial commitments will be internally consistent.
-  A malicious prover who trained on corrupted data produces a different
-  computation trace, causing the sum-check to fail with overwhelming
-  probability.
+Public interface (GradientProof, SumCheckVerifier, ZKVerificationFilter)
+is unchanged in spirit so existing call sites keep working; SumCheckProver
+now requires `claimed_batch_size` (a mandatory anti-tautology parameter --
+see tensor_sumcheck.py's module docstring), which client.py/attackers.py
+have been updated to supply.
 
 References:
   - Lund et al., "Algebraic Methods for Interactive Proof Systems", STOC 1990
@@ -35,439 +55,139 @@ References:
   - Fiat & Shamir, "How to Prove Yourself", Crypto 1986
 """
 
-import hashlib
-import json
-import struct
-import torch
+from typing import Dict, Optional
+
 import numpy as np
-from dataclasses import dataclass, field, asdict
-from typing import List, Tuple, Dict, Optional
+import torch
+
+from fedverify.security.tensor_sumcheck import (
+    TensorSumCheckProof as GradientProof,
+    TensorSumCheckProver,
+    TensorSumCheckVerifier,
+)
+
+__all__ = ["GradientProof", "SumCheckProver", "SumCheckVerifier", "ZKVerificationFilter"]
 
 
-# ------------------------------------------------------------------
-# GradientProof -- the proof artifact transmitted from client to server
-# ------------------------------------------------------------------
+def _largest_2d_tensor(state_dict: Dict[str, torch.Tensor]) -> Optional[str]:
+    """Finds the largest 2D (Linear-layer weight) tensor key in a state
+    dict -- the layer whose gradient tensor carries the most signal."""
+    best_key, best_size = None, -1
+    for key, tensor in state_dict.items():
+        if isinstance(tensor, torch.Tensor) and tensor.ndim == 2:
+            size = tensor.numel()
+            if size > best_size:
+                best_key, best_size = key, size
+    return best_key
 
-@dataclass
-class GradientProof:
-    """
-    Non-interactive zero-knowledge proof that a client executed
-    backpropagation correctly on their declared data.
-
-    Fields:
-        claimed_sum        : the claimed output of the computation trace sum
-        round_polynomials  : list of univariate polynomial coefficients,
-                             one per SumCheck round
-        fiat_shamir_seed   : initial hash seed for deterministic challenges
-        challenges         : list of Fiat-Shamir-derived random challenges
-        computation_hash   : SHA-256 of (initial_weights || final_gradient)
-                             binding the proof to the specific computation
-        num_rounds         : number of SumCheck rounds (= log2 of trace dimension)
-        final_evaluation   : f(r1,...,r?) -- the oracle evaluation at the
-                             random point, for the verifier's final check
-    """
-    claimed_sum: float
-    round_polynomials: List[List[float]]
-    fiat_shamir_seed: str
-    challenges: List[float]
-    computation_hash: str
-    num_rounds: int
-    final_evaluation: float
-
-    def serialize(self) -> str:
-        """Serialize proof to JSON for transmission."""
-        return json.dumps(asdict(self))
-
-    @classmethod
-    def deserialize(cls, data: str) -> "GradientProof":
-        """Reconstruct proof from JSON."""
-        d = json.loads(data)
-        return cls(**d)
-
-
-# ------------------------------------------------------------------
-# Cryptographic Utilities
-# ------------------------------------------------------------------
-
-def _sha256_hash(*args) -> str:
-    """
-    Produces a SHA-256 digest from an arbitrary sequence of inputs.
-    Used for Fiat-Shamir challenges and computation binding.
-    """
-    h = hashlib.sha256()
-    for arg in args:
-        if isinstance(arg, (float, int, np.floating)):
-            h.update(struct.pack("d", float(arg)))
-        elif isinstance(arg, str):
-            h.update(arg.encode("utf-8"))
-        elif isinstance(arg, bytes):
-            h.update(arg)
-        elif isinstance(arg, torch.Tensor):
-            h.update(arg.cpu().numpy().tobytes())
-        elif isinstance(arg, (list, tuple)):
-            for item in arg:
-                h.update(struct.pack("d", float(item)))
-        else:
-            h.update(str(arg).encode("utf-8"))
-    return h.hexdigest()
-
-
-def _hash_to_challenge(transcript_hash: str, round_idx: int) -> float:
-    """
-    Derives a pseudo-random challenge in [0, 1) from the transcript hash
-    and the current round index. This is the Fiat-Shamir oracle.
-    """
-    combined = _sha256_hash(transcript_hash, float(round_idx))
-    # Take first 8 bytes of the hash and map to [0, 1)
-    int_val = int(combined[:16], 16)
-    return (int_val % (2**32)) / (2**32)
-
-
-def _compute_trace_hash(
-    initial_weights: Dict[str, torch.Tensor],
-    final_weights: Dict[str, torch.Tensor],
-) -> str:
-    """
-    Computes a cryptographic hash binding the proof to a specific
-    weight transition (w_global ? w_updated).
-
-    This prevents proof replay attacks -- a proof generated for one
-    round cannot be reused for a different round.
-    """
-    h = hashlib.sha256()
-    for key in sorted(initial_weights.keys()):
-        h.update(key.encode("utf-8"))
-        h.update(initial_weights[key].cpu().numpy().tobytes())
-    for key in sorted(final_weights.keys()):
-        h.update(key.encode("utf-8"))
-        h.update(final_weights[key].cpu().numpy().tobytes())
-    return h.hexdigest()
-
-
-# ------------------------------------------------------------------
-# Computation Trace Construction
-# ------------------------------------------------------------------
-
-def _build_computation_trace(
-    initial_weights: Dict[str, torch.Tensor],
-    final_weights: Dict[str, torch.Tensor],
-    num_dimensions: int = 64,
-) -> np.ndarray:
-    """
-    Constructs a multilinear polynomial representation of the
-    gradient computation.
-
-    The trace captures the relationship between initial and final
-    weights through the gradient delta. For an honest client, this
-    delta reflects true backpropagation on clean data. For a
-    malicious client, the delta reflects corrupted computation.
-
-    We project the high-dimensional weight space into a fixed-size
-    trace vector via structured hashing, preserving the algebraic
-    properties needed for the sum-check.
-
-    Args:
-        initial_weights : state dict before local training
-        final_weights   : state dict after local training
-        num_dimensions  : dimension of the trace vector (power of 2)
-
-    Returns:
-        1D numpy array of length num_dimensions representing the
-        computation trace as multilinear polynomial evaluations
-    """
-    # Flatten and compute the gradient delta
-    init_flat = torch.cat([
-        v.cpu().float().flatten()
-        for v in initial_weights.values()
-    ]).numpy()
-
-    final_flat = torch.cat([
-        v.cpu().float().flatten()
-        for v in final_weights.values()
-    ]).numpy()
-
-    delta = final_flat - init_flat
-
-    # Project into fixed-dimension trace via strided aggregation
-    # This preserves the statistical signature of the computation
-    trace = np.zeros(num_dimensions, dtype=np.float64)
-    stride = max(1, len(delta) // num_dimensions)
-
-    for i in range(num_dimensions):
-        start = i * stride
-        end = min(start + stride, len(delta))
-        if start < len(delta):
-            segment = delta[start:end]
-            # Use a combination of moments to capture the computation signature
-            trace[i] = (
-                np.sum(segment)
-                + 0.5 * np.sum(segment ** 2)
-                - 0.25 * np.sum(np.abs(segment))
-            )
-
-    # Normalize to prevent numerical overflow in polynomial evaluation
-    norm = np.linalg.norm(trace)
-    if norm > 1e-10:
-        trace = trace / norm
-
-    return trace
-
-
-# ------------------------------------------------------------------
-# SumCheckProver
-# ------------------------------------------------------------------
 
 class SumCheckProver:
     """
-    Generates a zero-knowledge proof that the gradient computation
-    was performed honestly via the SumCheck interactive proof protocol,
-    made non-interactive through Fiat-Shamir.
+    Generates a real Tensor-SumCheck proof (see module docstring) that a
+    client's declared weight transition is consistent with a genuine
+    tensor-contraction gradient structure.
 
     Usage:
-        prover = SumCheckProver(trace_dimensions=64)
+        prover = SumCheckProver()
         proof = prover.generate_proof(
-            initial_weights = global_weights,
-            final_weights   = updated_weights,
+            initial_weights    = global_weights,
+            final_weights      = updated_weights,
+            claimed_batch_size = num_samples * local_epochs,
+            lr                 = lr,
         )
     """
 
     def __init__(self, trace_dimensions: int = 64):
-        """
-        Args:
-            trace_dimensions : size of the computation trace vector.
-                               Must be a power of 2.
-                               Larger = more security, slower proof.
-                               64 is sufficient for prototype.
-        """
-        assert trace_dimensions > 0 and (trace_dimensions & (trace_dimensions - 1)) == 0, \
-            "trace_dimensions must be a power of 2"
-        self.trace_dim = trace_dimensions
-        self.num_rounds = int(np.log2(trace_dimensions))
+        # Retained for backward compatibility with existing call sites;
+        # the new engine auto-sizes to the real weight tensor's shape
+        # instead of projecting into a fixed-size heuristic trace.
+        self.trace_dimensions = trace_dimensions
+        self._engine = TensorSumCheckProver()
 
     def generate_proof(
         self,
         initial_weights: Dict[str, torch.Tensor],
         final_weights: Dict[str, torch.Tensor],
+        claimed_batch_size: int,
+        lr: float = 1.0,
     ) -> GradientProof:
         """
-        Generates a non-interactive SumCheck proof.
-
-        Steps:
-          1. Build computation trace from weight transition
-          2. Compute the claimed sum H = ? trace[i]
-          3. Run SumCheck rounds with Fiat-Shamir challenges
-          4. Package into GradientProof
-
         Args:
-            initial_weights : global weights before local training
-            final_weights   : local weights after training
-
-        Returns:
-            GradientProof -- the complete non-interactive proof
+            claimed_batch_size: MANDATORY rank bound. Must be derived from
+                the client's own honestly-reported training configuration
+                (e.g. num_samples * local_epochs), never chosen by this
+                function itself -- see tensor_sumcheck.py's module
+                docstring for why an unconstrained/self-chosen rank makes
+                the proof a tautology.
+            lr: the learning rate actually used to produce final_weights
+                from initial_weights. Needed so the verifier can
+                independently recompute (W_before - W_after) / lr and
+                check ITS rank against claimed_batch_size -- if this is
+                wrong the honest proof will (correctly) fail to verify.
         """
-        # Step 1: Build the computation trace
-        trace = _build_computation_trace(
-            initial_weights, final_weights, self.trace_dim
-        )
+        key = _largest_2d_tensor(final_weights) or _largest_2d_tensor(initial_weights)
+        if key is None:
+            # No 2D tensor found (e.g. all-1D model) -- fall back to
+            # reshaping the flattened delta into a 2D matrix.
+            flat = torch.cat([v.cpu().float().flatten() for v in final_weights.values()])
+            n = flat.numel()
+            side = int(np.ceil(np.sqrt(max(n, 1))))
+            w_after = np.zeros((side, side))
+            w_after.flat[:n] = flat.numpy()
+            w_before = np.zeros_like(w_after)
+        else:
+            w_before = initial_weights[key].cpu().float().numpy()
+            w_after = final_weights[key].cpu().float().numpy()
 
-        # Step 2: Compute claimed sum
-        claimed_sum = float(np.sum(trace))
+        return self._engine.prove(w_before, w_after, lr=lr, claimed_batch_size=claimed_batch_size)
 
-        # Step 3: Compute the binding hash
-        computation_hash = _compute_trace_hash(initial_weights, final_weights)
-
-        # Step 4: Initialize Fiat-Shamir transcript
-        fiat_shamir_seed = _sha256_hash(computation_hash, claimed_sum)
-
-        # Step 5: Run SumCheck rounds
-        round_polynomials = []
-        challenges = []
-        current_trace = trace.copy()
-        current_hash = fiat_shamir_seed
-
-        for round_idx in range(self.num_rounds):
-            # Compute the univariate polynomial for this round
-            # g_i(X) = ?_{remaining vars} f(r1,...,r??1, X, x??1,...,x?)
-            poly_coeffs = self._compute_round_polynomial(current_trace, round_idx)
-            round_polynomials.append(poly_coeffs)
-
-            # Fiat-Shamir: derive challenge from transcript
-            poly_hash = _sha256_hash(current_hash, *poly_coeffs)
-            challenge = _hash_to_challenge(poly_hash, round_idx)
-            challenges.append(challenge)
-
-            # Update transcript hash
-            current_hash = poly_hash
-
-            # Reduce the trace for the next round by fixing this variable
-            current_trace = self._reduce_trace(current_trace, challenge)
-
-        # Final evaluation at the random point
-        final_evaluation = float(current_trace[0]) if len(current_trace) > 0 else 0.0
-
-        return GradientProof(
-            claimed_sum=claimed_sum,
-            round_polynomials=round_polynomials,
-            fiat_shamir_seed=fiat_shamir_seed,
-            challenges=challenges,
-            computation_hash=computation_hash,
-            num_rounds=self.num_rounds,
-            final_evaluation=final_evaluation,
-        )
-
-    def _compute_round_polynomial(
-        self, trace: np.ndarray, round_idx: int,
-    ) -> List[float]:
-        """
-        Computes the univariate polynomial g_i(X) for the current round.
-
-        For a multilinear polynomial, each round polynomial is at most
-        degree 1 (linear). We represent it as [a0, a1] where:
-            g_i(X) = a0 + a1?X
-
-        The key property: g_i(0) + g_i(1) must equal the previous
-        round's claimed value (or the initial claimed_sum for round 0).
-        """
-        half = len(trace) // 2
-        if half == 0:
-            return [float(trace[0]), 0.0]
-
-        # g(0) = sum of first half, g(1) = sum of second half
-        g_at_0 = float(np.sum(trace[:half]))
-        g_at_1 = float(np.sum(trace[half:]))
-
-        # Polynomial coefficients: g(X) = g(0) + (g(1) - g(0)) ? X
-        a0 = g_at_0
-        a1 = g_at_1 - g_at_0
-
-        return [a0, a1]
-
-    def _reduce_trace(self, trace: np.ndarray, challenge: float) -> np.ndarray:
-        """
-        Reduces the trace dimension by half by fixing one variable
-        to the random challenge value.
-
-        For multilinear extension:
-            f(r, x2,...,x?) = (1-r)?f(0, x2,...,x?) + r?f(1, x2,...,x?)
-        """
-        half = len(trace) // 2
-        if half == 0:
-            return trace
-
-        reduced = np.zeros(half, dtype=np.float64)
-        for j in range(half):
-            # Multilinear interpolation
-            reduced[j] = (1.0 - challenge) * trace[j] + challenge * trace[half + j]
-
-        return reduced
-
-
-# ------------------------------------------------------------------
-# SumCheckVerifier
-# ------------------------------------------------------------------
 
 class SumCheckVerifier:
     """
-    Verifies a SumCheck proof in O(log D) time, where D is the trace
-    dimension. This is effectively O(1) relative to model size since
-    the trace dimension is fixed (64).
-
-    The verifier:
-      1. Replays the Fiat-Shamir transcript to re-derive all challenges
-      2. Checks each round polynomial: g_i(0) + g_i(1) == previous value
-      3. Verifies the final evaluation matches the last polynomial
-
-    If ANY check fails, the proof is rejected -- the client either
-    didn't compute honestly or forged a proof.
+    Verifies a Tensor-SumCheck proof: O(log B) field-arithmetic round
+    consistency checks plus an O(B*M + B*K) commitment-opening check (see
+    tensor_sumcheck.py's module docstring for why the opening isn't O(log)
+    in this prototype).
 
     Usage:
         verifier = SumCheckVerifier()
-        is_valid = verifier.verify(proof)
+        is_valid = verifier.verify(
+            proof, initial_weights=global_weights, final_weights=updated_weights, lr=lr,
+        )
+
+    Passing initial_weights/final_weights/lr is what actually activates the
+    rank-bound anti-tautology check (tensor_sumcheck.py's
+    verify_against_weights) -- calling verify(proof) alone only runs the
+    round-consistency and commitment-opening checks, which by themselves
+    do NOT catch a self-consistent forged proof (see tensor_sumcheck.py's
+    module docstring). ZKVerificationFilter below always supplies them.
     """
 
-    def __init__(self, tolerance: float = 1e-6):
-        """
-        Args:
-            tolerance : numerical tolerance for floating-point comparisons.
-                        Proofs are in floating-point, so exact equality
-                        is replaced with approximate equality.
-        """
+    def __init__(self, tolerance: float = 1e-2):
         self.tolerance = tolerance
+        self._engine = TensorSumCheckVerifier(real_tolerance=tolerance)
 
-    def verify(self, proof: GradientProof) -> bool:
-        """
-        Verifies a GradientProof.
-
-        Returns True if and only if all SumCheck round checks pass
-        and the Fiat-Shamir transcript is consistent.
-
-        Time complexity: O(num_rounds) = O(log D), independent of model size.
-
-        Args:
-            proof : the GradientProof to verify
-
-        Returns:
-            True if proof is valid, False otherwise
-        """
-        if not self._check_structure(proof):
+    def verify(
+        self,
+        proof: GradientProof,
+        initial_weights: Optional[Dict[str, torch.Tensor]] = None,
+        final_weights: Optional[Dict[str, torch.Tensor]] = None,
+        lr: Optional[float] = None,
+    ) -> bool:
+        try:
+            if initial_weights is not None and final_weights is not None and lr is not None:
+                key = _largest_2d_tensor(final_weights) or _largest_2d_tensor(initial_weights)
+                if key is not None:
+                    w_before = initial_weights[key].cpu().float().numpy()
+                    w_after = final_weights[key].cpu().float().numpy()
+                    return self._engine.verify(proof, w_before, w_after, lr)
+            return self._engine.verify(proof)
+        except Exception:
             return False
-
-        # Replay the Fiat-Shamir transcript
-        expected_hash = proof.fiat_shamir_seed
-        expected_value = proof.claimed_sum
-
-        for round_idx in range(proof.num_rounds):
-            poly_coeffs = proof.round_polynomials[round_idx]
-
-            if len(poly_coeffs) < 2:
-                return False
-
-            a0, a1 = poly_coeffs[0], poly_coeffs[1]
-
-            # Core SumCheck check: g_i(0) + g_i(1) == previous value
-            # g(0) = a0, g(1) = a0 + a1
-            g_at_0 = a0
-            g_at_1 = a0 + a1
-            round_sum = g_at_0 + g_at_1
-
-            if abs(round_sum - expected_value) > self.tolerance:
-                return False
-
-            # Re-derive the Fiat-Shamir challenge
-            poly_hash = _sha256_hash(expected_hash, *poly_coeffs)
-            expected_challenge = _hash_to_challenge(poly_hash, round_idx)
-
-            # Check challenge consistency
-            if abs(expected_challenge - proof.challenges[round_idx]) > self.tolerance:
-                return False
-
-            # Evaluate polynomial at the challenge point for next round
-            expected_value = a0 + a1 * expected_challenge
-            expected_hash = poly_hash
-
-        # Final check: the evaluation at the random point should match
-        if abs(expected_value - proof.final_evaluation) > self.tolerance:
-            return False
-
-        return True
-
-    def _check_structure(self, proof: GradientProof) -> bool:
-        """Validates the proof has the expected structure."""
-        if proof.num_rounds <= 0:
-            return False
-        if len(proof.round_polynomials) != proof.num_rounds:
-            return False
-        if len(proof.challenges) != proof.num_rounds:
-            return False
-        if not proof.computation_hash:
-            return False
-        if not proof.fiat_shamir_seed:
-            return False
-        return True
 
 
 # ------------------------------------------------------------------
-# ZKVerificationFilter -- aggregation pipeline middleware
+# ZKVerificationFilter -- aggregation pipeline middleware (unchanged logic)
 # ------------------------------------------------------------------
 
 class ZKVerificationFilter:
@@ -476,70 +196,79 @@ class ZKVerificationFilter:
     passing updates to the next stage (typically SpectralFilter).
 
     Sits at the front of the pipeline:
-        ZKVerificationFilter ? SpectralFilter ? weighted_fedavg
+        ZKVerificationFilter -> SpectralFilter -> weighted_fedavg
 
-    Clients whose proofs fail verification are immediately dropped.
-    This catches "smart" attackers who might forge updates that
-    bypass statistical detection.
-
-    Usage:
-        zk_filter = ZKVerificationFilter(
-            base_aggregation_fn = spectral_filter,
-        )
-        server = FederatedServer(
-            ...,
-            aggregation_fn = zk_filter,
-        )
+    Two-tier: Tier 1 (SumCheckVerifier) runs on every update, WITH the
+    initial/final weights and lr supplied (so the rank-bound check in
+    tensor_sumcheck.py actually runs, not just round-consistency). A Tier
+    1 failure is escalated to `tier2_verify_fn(update, global_model)` if
+    one was supplied; with none supplied (the live-FL default -- see
+    module docstring for why), an escalated update is rejected, not
+    silently passed. Clients whose proofs fail both tiers are dropped.
     """
 
     def __init__(
         self,
         base_aggregation_fn=None,
+        tier2_verify_fn=None,
         verbose: bool = True,
     ):
-        """
-        Args:
-            base_aggregation_fn : next stage in the pipeline
-                                  (default: weighted_fedavg)
-            verbose             : print per-round verification results
-        """
-        # Import here to avoid circular dependency
         from fedverify.core.server import weighted_fedavg
         self.base_fn = base_aggregation_fn or weighted_fedavg
         self.verifier = SumCheckVerifier()
+        self.tier2_verify_fn = tier2_verify_fn
         self.verbose = verbose
         self.round_num = 0
         self.total_rejected = 0
-        # Readable after each __call__ -- updated every round for backend metrics.
         self.last_rejected_ids: list[int] = []
         self.last_verified_ids: list[int] = []
 
-    def __call__(self, updates, global_model):
-        """
-        Callable interface matching the aggregation_fn signature.
+        # Telemetry (per the task spec's acceptance criteria)
+        self.tier1_verified_count = 0
+        self.tier2_escalated_count = 0
+        self.tier2_verified_count = 0
+        self.rejected_count = 0
 
-        Filters out clients with invalid or missing ZK proofs,
-        then passes survivors to the base aggregation function.
-        """
+    def __call__(self, updates, global_model):
         self.round_num += 1
         verified_updates = []
         rejected_ids = []
+        initial_weights = global_model.get_weights()
 
         for update in updates:
             proof = update.get("zk_proof")
 
             if proof is None:
-                # No proof attached -- reject
                 rejected_ids.append((update["client_id"], "NO_PROOF"))
+                self.rejected_count += 1
                 continue
 
-            if self.verifier.verify(proof):
+            lr = update.get("lr", 1.0)
+            tier1_ok = self.verifier.verify(proof, initial_weights, update["weights"], lr)
+
+            if tier1_ok:
                 verified_updates.append(update)
+                self.tier1_verified_count += 1
+                continue
+
+            # Tier 1 failed -- escalate.
+            self.tier2_escalated_count += 1
+            tier2_ok = False
+            if self.tier2_verify_fn is not None:
+                try:
+                    tier2_ok = self.tier2_verify_fn(update, global_model)
+                except Exception:
+                    tier2_ok = False
+
+            if tier2_ok:
+                verified_updates.append(update)
+                self.tier2_verified_count += 1
             else:
-                rejected_ids.append((update["client_id"], "INVALID_PROOF"))
+                reason = "TIER2_REJECTED" if self.tier2_verify_fn is not None else "TIER1_FAILED_NO_TIER2"
+                rejected_ids.append((update["client_id"], reason))
+                self.rejected_count += 1
                 self.total_rejected += 1
 
-        # Store for external inspection (e.g., backend pipeline router)
         self.last_rejected_ids = [cid for cid, _ in rejected_ids]
         self.last_verified_ids = [u["client_id"] for u in verified_updates]
 
@@ -547,8 +276,6 @@ class ZKVerificationFilter:
             self._print_log(updates, verified_updates, rejected_ids)
 
         if len(verified_updates) == 0:
-            # Fail-safe: if all proofs fail, fall back to using all updates
-            # (this shouldn't happen in normal operation)
             if self.verbose:
                 print(f"  |  WARN FAIL-SAFE: All proofs rejected -- using all updates")
             return self.base_fn(updates, global_model)
@@ -556,8 +283,7 @@ class ZKVerificationFilter:
         return self.base_fn(verified_updates, global_model)
 
     def _print_log(self, all_updates, verified, rejected):
-        """Pretty-prints the ZK verification results."""
-        print(f"\n  +- ZK Verification -- Round {self.round_num} ------------------")
+        print(f"\n  +- ZK Verification (Tier 1 SumCheck / Tier 2 Groth16) -- Round {self.round_num} ------------------")
         print(f"  |  {'Client':<10} {'Proof Status':<20}")
         print(f"  |  {'-' * 30}")
 
@@ -576,9 +302,11 @@ class ZKVerificationFilter:
             print(f"  |  Rejected clients: {[r[0] for r in rejected]}")
         else:
             print(f"  |  All proofs verified successfully")
+        print(f"  |  Telemetry: tier1_verified={self.tier1_verified_count} "
+              f"tier2_escalated={self.tier2_escalated_count} "
+              f"tier2_verified={self.tier2_verified_count} rejected={self.rejected_count}")
         print(f"  +--------------------------------------------\n")
 
     @property
     def __name__(self):
-        """Allows FederatedServer to print the aggregation function name."""
-        return f"ZKVerifier ? {self.base_fn.__name__}"
+        return f"ZKVerifier -> {self.base_fn.__name__}"

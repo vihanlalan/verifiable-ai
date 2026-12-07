@@ -18,22 +18,25 @@ torch-geometric
 ogb
 
 # 5. Standard
-numpy
+numpy==2.3.1
 tqdm
-Flask>=2.0
-streamlit>=1.30
-pandas>=1.5
+pandas==2.3.1
 matplotlib>=3.7
 
-# 6. Phase 4 — on-chain deployment (fedverify/contracts/onchain_bridge.py)
+# 6. Phase 4 — on-chain deployment (fedverify/contracts/onchain_bridge.py,
+# fedverify/contracts/parameter_merkle.py)
 # eth-hash[pycryptodome] avoids the default pysha3 backend, which needs a
 # C compiler (Visual C++ Build Tools) to build from source on Windows.
 eth-hash[pycryptodome]
-web3>=7.0
-eth-tester
-py-evm
+eth-utils==6.0.0
+web3==7.16.0
+eth-tester==0.13.0b1
+py-evm==0.12.1b1
 
 # 7. Frontend API (backend/) -- serves the React console at frontend/
 fastapi
 uvicorn[standard]
 python-multipart
+
+# 8. Testing / reproducibility (run_all_experiments.py, scripts/mutation_test_*.py)
+pytest==9.1.1

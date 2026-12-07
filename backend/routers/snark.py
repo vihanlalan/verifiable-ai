@@ -135,3 +135,162 @@ def circuit_info():
             "fedverify/security/circuits/README.md."
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Tier-1 side-by-side: fast Tensor-SumCheck vs deep Groth16, three scenarios
+# ---------------------------------------------------------------------------
+#
+# The two systems prove DIFFERENT-sized statements on purpose, and the UI says
+# so: Groth16 can only prove the tiny compiled 8->4->2 circuit (a new size
+# needs a new circuit + trusted setup), while Tensor-SumCheck runs on a
+# realistic 64x32 dense layer with no setup. At the circuit's own 4x2 layer
+# the rank bound cannot bind (rank <= 2 < B=4 always), so a forged update
+# would trivially pass there -- that is the documented "rank bound scope"
+# limitation, and demoing on the wider layer is what makes the bound bite.
+
+from fedverify.security.tensor_sumcheck import (  # noqa: E402
+    TensorSumCheckProver,
+    TensorSumCheckVerifier,
+    effective_rank,
+)
+
+_FAST_M, _FAST_K, _FAST_B = 64, 32, 4
+SCENARIOS = {"honest", "forged", "poisoned"}
+
+
+def _fast_layer_transition(scenario: str, seed: int):
+    """One real SGD step of a 64->32 linear layer (squared loss) on a
+    declared batch of B=4, or -- for 'forged' -- an invented update that
+    never came from training."""
+    rng = np.random.default_rng(seed)
+    W = rng.normal(0, 0.2, size=(_FAST_M, _FAST_K))
+    x = rng.normal(0, 1.0, size=(_FAST_B, _FAST_M))
+    labels = rng.integers(0, _FAST_K, size=_FAST_B)
+    if scenario == "poisoned":
+        labels = (labels + 7) % _FAST_K  # the client lies about its labels...
+    y = np.eye(_FAST_K)[labels]
+    lr = 0.05
+
+    if scenario == "forged":
+        # ...versus a client that skips training and makes numbers up.
+        W_after = W + rng.normal(0, 0.05, size=W.shape)
+    else:
+        delta = (x @ W - y) / _FAST_B          # ...but does the math honestly.
+        grad = x.T @ delta                     # rank <= B by construction
+        W_after = W - lr * grad
+    return W, W_after, lr
+
+
+def _run_fast_check(scenario: str, seed: int):
+    W_before, W_after, lr = _fast_layer_transition(scenario, seed)
+    prover, verifier = TensorSumCheckProver(), TensorSumCheckVerifier()
+
+    t0 = time.perf_counter()
+    proof = prover.prove(W_before, W_after, lr=lr, claimed_batch_size=_FAST_B)
+    t1 = time.perf_counter()
+    rounds_ok = verifier.verify_rounds(proof)
+    t2 = time.perf_counter()
+    opening_ok = verifier.verify_opening(proof)
+    binding_ok = verifier.verify_against_weights(proof, W_before, W_after, lr)
+    t3 = time.perf_counter()
+
+    observed_rank = effective_rank((W_before - W_after) / lr)
+    accepted = bool(rounds_ok and opening_ok and binding_ok)
+    if accepted:
+        reason = (
+            f"The update's structure matches a real training step over the "
+            f"declared {_FAST_B} samples (observed rank {observed_rank} <= {_FAST_B})."
+        )
+    elif observed_rank > _FAST_B:
+        reason = (
+            f"Rank check failed: the update has rank {observed_rank}, but a real "
+            f"step over {_FAST_B} declared samples can have rank at most {_FAST_B}. "
+            "These numbers could not have come from training."
+        )
+    else:
+        reason = "The proof transcript did not match the submitted weights."
+
+    return {
+        "accepted": accepted,
+        "reason": reason,
+        "layer_shape": [_FAST_M, _FAST_K],
+        "claimed_batch_size": _FAST_B,
+        "observed_rank": observed_rank,
+        "num_rounds": proof.num_rounds,
+        "checks": {"rounds": bool(rounds_ok), "opening": bool(opening_ok), "weights_binding": bool(binding_ok)},
+        "prover_time_s": t1 - t0,
+        "round_check_time_s": t2 - t1,
+        "opening_check_time_s": t3 - t2,
+        "trusted_setup": False,
+        "zero_knowledge": False,
+    }
+
+
+def _run_deep_check(scenario: str, seed: int):
+    L1W, L1B, L2W, L2B, x, y, lr = _random_instance(seed)
+    forged = None
+    if scenario == "poisoned":
+        y = -np.tanh(x[:, :OUT])  # sign-flipped labels, as in run_snark_data_poisoning_demo
+    elif scenario == "forged":
+        honest = build_instance(L1W, L1B, L2W, L2B, x, y, lr).weights_after
+        forged = Weights(
+            L1W=[[int(v * 50) for v in row] for row in honest.L1W],
+            L1B=[int(v * 50) for v in honest.L1B],
+            L2W=[[int(v * 50) for v in row] for row in honest.L2W],
+            L2B=[int(v * 50) for v in honest.L2B],
+        )
+
+    instance = build_instance(L1W, L1B, L2W, L2B, x, y, lr, forged_weights_after=forged)
+    t0 = time.perf_counter()
+    try:
+        proof = _prover.generate_proof(instance.input_json)
+    except WitnessGenerationError:
+        return {
+            "accepted": False,
+            "reason": (
+                "The claimed new weights do not follow from the training step, so "
+                "no proof can even be produced (witness generation failed)."
+            ),
+            "prover_time_s": time.perf_counter() - t0,
+            "verify_time_s": None,
+            "constraint_count": 91074,
+            "trusted_setup": True,
+            "zero_knowledge": True,
+        }
+    prove_s = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    ok = _verifier.verify(proof)
+    verify_s = time.perf_counter() - t0
+
+    state["last_snark_proof"] = proof
+    state["last_public_signals"] = proof.public_signals
+    return {
+        "accepted": bool(ok),
+        "reason": (
+            "Every one of the 91,074 arithmetic constraints of the training step checks out."
+            if ok else "Proof was produced but failed verification."
+        ),
+        "prover_time_s": prove_s,
+        "verify_time_s": verify_s,
+        "constraint_count": 91074,
+        "trusted_setup": True,
+        "zero_knowledge": True,
+    }
+
+
+class CompareRequest(BaseModel):
+    scenario: str = "honest"
+    run_groth16: bool = True
+    seed: int = 1
+
+
+@router.post("/compare")
+def compare(req: CompareRequest):
+    if req.scenario not in SCENARIOS:
+        raise ValueError(f"Unknown scenario: {req.scenario}")
+    return {
+        "scenario": req.scenario,
+        "fast": _run_fast_check(req.scenario, req.seed),
+        "deep": _run_deep_check(req.scenario, req.seed) if req.run_groth16 else None,
+    }

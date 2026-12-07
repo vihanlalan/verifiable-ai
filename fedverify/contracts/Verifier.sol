@@ -439,4 +439,50 @@ contract FedVerifyJudge {
     function isClientActive(address client) external view returns (bool) {
         return clients[client].isRegistered && !clients[client].isSlashed;
     }
+
+    // ──────────────────────────────────────────────
+    // Parameter-Granular Merkle Verification (BMLP extension)
+    // ──────────────────────────────────────────────
+
+    /**
+     * @notice Verifies that `leaf` is the committed value of a SINGLE
+     *         weight at `index` within a layer whose root was committed
+     *         via `layerRoot`, using an ordered (positional) Merkle proof.
+     * @dev    The full per-parameter tree only ever exists off-chain
+     *         (fedverify/contracts/parameter_merkle.py); this is the
+     *         verification half of getParameterProof(layer, index) -- a
+     *         Merkle root can't be un-hashed on demand to hand back a
+     *         proof, so extraction stays off-chain and only the check
+     *         that a claimed (index, leaf) pair is consistent with a
+     *         previously committed root happens on-chain.
+     *         Unlike verifyProof()'s sorted-pair hashing (which only
+     *         proves one-of-N set membership), this walks the proof using
+     *         `index`'s bits to fix left/right ordering at each level, so
+     *         it proves membership AT a specific position.
+     * @param layerRoot Root previously committed for this layer
+     * @param index     Position of the leaf within the (padded,
+     *                   power-of-two) layer this root was built over
+     * @param leaf      keccak256(uint256(index) || fixedPointValue),
+     *                   matching parameter_merkle.py's `_leaf`
+     * @param proof     Sibling hashes from leaf level up to the root
+     */
+    function verifyParameterProof(
+        bytes32 layerRoot,
+        uint256 index,
+        bytes32 leaf,
+        bytes32[] calldata proof
+    ) public pure returns (bool) {
+        bytes32 node = leaf;
+        uint256 idx = index;
+        for (uint256 i = 0; i < proof.length; i++) {
+            bytes32 sibling = proof[i];
+            if (idx & 1 == 1) {
+                node = keccak256(abi.encodePacked(sibling, node));
+            } else {
+                node = keccak256(abi.encodePacked(node, sibling));
+            }
+            idx >>= 1;
+        }
+        return node == layerRoot;
+    }
 }

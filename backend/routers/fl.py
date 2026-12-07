@@ -21,15 +21,21 @@ from fedverify.core.adaptive_attackers import (
     NormConstrainedMaliciousClient,
     NormOracle,
 )
-from fedverify.core.attackers import MaliciousClient, pairwise_flip
+from fedverify.core.attackers import MaliciousClient, pairwise_flip, targeted_flip_factory
 from fedverify.core.server import weighted_fedavg
 from fedverify.models import MLPModel
 from fedverify.security import SpectralFilter
 from fedverify.security.baseline_aggregators import (
     BulyanAggregator,
+    FLTrustAggregator,
     KrumAggregator,
+    MeanDirectionCosineFilter,
+    StandardSVDAggregator,
     TrimmedMeanAggregator,
 )
+
+# Backdoor target used across the paper's benchmark: class 3 -> class 7.
+SOURCE_LABEL, TARGET_LABEL = 3, 7
 
 from backend.jobs import Job, jobs
 
@@ -56,12 +62,27 @@ def _load_data(num_clients: int, dirichlet_alpha: float, batch_size: int = 64):
         dataset=train_dataset, labels=labels, batch_size=batch_size, drop_last=True,
     )
     eval_loader = DataLoader(test_dataset, batch_size=1000, shuffle=False)
-    _DATA_CACHE[key] = (client_loaders, eval_loader)
-    return client_loaders, eval_loader
+    _DATA_CACHE[key] = (client_loaders, eval_loader, train_dataset)
+    return client_loaders, eval_loader, train_dataset
 
 
-AGGREGATORS = {"plain_fedavg", "spectral", "krum", "trimmed_mean", "bulyan"}
-ATTACKS = {"none", "label_flip", "label_flip_scaled", "norm_bounded", "adaptive_norm"}
+def _root_loader(train_dataset, root_size: int = 800, seed: int = 999):
+    """FLTrust's small clean server-side dataset (same convention as
+    run_baseline_comparison.get_root_dataset: root_size=800, random IID)."""
+    from torch.utils.data import Subset
+
+    g = torch.Generator().manual_seed(seed)
+    idxs = torch.randperm(len(train_dataset), generator=g)[:root_size].tolist()
+    return DataLoader(Subset(train_dataset, idxs), batch_size=64, shuffle=True)
+
+
+AGGREGATORS = {
+    "plain_fedavg", "spectral", "standard_svd", "krum", "trimmed_mean", "bulyan",
+    "cos_defense", "fltrust",
+}
+ATTACKS = {
+    "none", "label_flip", "label_flip_scaled", "targeted_backdoor", "norm_bounded", "adaptive_norm",
+}
 
 
 class RunRequest(BaseModel):
@@ -118,6 +139,15 @@ def _build_clients(req: RunRequest, client_loaders, global_model, device, honest
                 client_id=i, dataloader=loader, fed_model=client_model,
                 flip_fn=pairwise_flip, scale_factor=req.scale_factor, enable_zkp=False,
             ))
+        elif req.attack == "targeted_backdoor":
+            # Same config as the paper's Benchmark-2 targeted_backdoor row:
+            # 3->7 flip plus a 5x final-layer logit boost, no global scaling.
+            clients.append(MaliciousClient(
+                client_id=i, dataloader=loader, fed_model=client_model,
+                flip_fn=targeted_flip_factory(SOURCE_LABEL, TARGET_LABEL),
+                scale_factor=1.0, boost_factor=5.0,
+                source_label=SOURCE_LABEL, target_label=TARGET_LABEL, enable_zkp=False,
+            ))
         elif req.attack == "norm_bounded":
             clients.append(NormConstrainedMaliciousClient(
                 client_id=i, dataloader=loader, fed_model=client_model,
@@ -133,31 +163,88 @@ def _build_clients(req: RunRequest, client_loaders, global_model, device, honest
     return clients
 
 
-def _make_aggregation_fn(req: RunRequest):
+def _make_aggregation_fn(req: RunRequest, train_dataset=None, device=None):
     f = req.num_byzantine
     if req.aggregator == "plain_fedavg":
         return weighted_fedavg
     if req.aggregator == "spectral":
         return SpectralFilter(base_aggregation_fn=weighted_fedavg, sensitivity=req.spectral_k, verbose=False)
+    if req.aggregator == "standard_svd":
+        return StandardSVDAggregator(sensitivity=req.spectral_k, verbose=False)
+    if req.aggregator == "cos_defense":
+        return MeanDirectionCosineFilter(sensitivity=1.5, verbose=False)
+    if req.aggregator == "fltrust":
+        return FLTrustAggregator(
+            root_loader=_root_loader(train_dataset), lr=req.lr,
+            local_epochs=req.local_epochs, device=device, verbose=False,
+        )
     if req.aggregator == "krum":
-        return KrumAggregator(num_byzantine=f)
+        return KrumAggregator(num_byzantine=f, verbose=False)
     if req.aggregator == "trimmed_mean":
-        return TrimmedMeanAggregator(num_byzantine=f)
+        return TrimmedMeanAggregator(num_byzantine=f, verbose=False)
     if req.aggregator == "bulyan":
-        return BulyanAggregator(num_byzantine=f)
+        return BulyanAggregator(num_byzantine=f, verbose=False)
     raise ValueError(f"Unknown aggregator: {req.aggregator}")
+
+
+def _evaluate_asr(global_model, eval_loader, device) -> float:
+    """Attack success rate: share of test-set 3s the global model now calls 7."""
+    model = global_model.model.to(device).eval()
+    hit = total = 0
+    with torch.no_grad():
+        for data, target in eval_loader:
+            data, target = data.to(device), target.to(device)
+            mask = target == SOURCE_LABEL
+            if mask.any():
+                pred = model(data[mask]).argmax(dim=1)
+                hit += int((pred == TARGET_LABEL).sum().item())
+                total += int(mask.sum().item())
+    return hit / total if total else 0.0
+
+
+def _per_client_view(agg_fn, client_ids):
+    """What the defense decided about each client this round, in a shape the
+    UI can render without knowing which defense ran: a score (when the
+    defense has one), the threshold, and whether the client was excluded."""
+    excluded, scores, threshold = None, None, None
+    name = agg_fn.__class__.__name__
+    if hasattr(agg_fn, "last_flagged_ids") and agg_fn.last_flagged_ids is not None:
+        excluded = set(agg_fn.last_flagged_ids)
+        if getattr(agg_fn, "last_scores", None) is not None:
+            scores = [float(v) for v in agg_fn.last_scores.tolist()]
+        threshold = getattr(agg_fn, "last_threshold", None)
+    elif name == "MeanDirectionCosineFilter" and hasattr(agg_fn, "last_selected_ids"):
+        excluded = set(client_ids) - set(agg_fn.last_selected_ids)
+    elif name == "FLTrustAggregator" and agg_fn.last_trust_scores is not None:
+        trust = dict(zip(agg_fn.last_client_ids, agg_fn.last_trust_scores.tolist()))
+        excluded = {cid for cid, t in trust.items() if t <= 1e-12}
+        scores = [float(trust.get(cid, 0.0)) for cid in client_ids]
+    elif hasattr(agg_fn, "last_selected_ids"):  # Krum / Bulyan select-by-score
+        excluded = set(client_ids) - set(agg_fn.last_selected_ids)
+
+    if excluded is None:
+        return None
+    return [
+        {
+            "client_id": cid,
+            "score": scores[i] if scores is not None and i < len(scores) else None,
+            "excluded": cid in excluded,
+        }
+        for i, cid in enumerate(client_ids)
+    ], (float(threshold) if threshold is not None else None)
 
 
 def _run_job(req: RunRequest, job: Job):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    client_loaders, eval_loader = _load_data(req.num_clients, req.dirichlet_alpha)
+    client_loaders, eval_loader, train_dataset = _load_data(req.num_clients, req.dirichlet_alpha)
 
     global_model = _make_global_model(device)
     honest_norm = 1.0
     if req.attack in ("norm_bounded", "adaptive_norm"):
         honest_norm = _calibrate_honest_norm(client_loaders, global_model, req)
     clients = _build_clients(req, client_loaders, global_model, device, honest_norm)
-    agg_fn = _make_aggregation_fn(req)
+    agg_fn = _make_aggregation_fn(req, train_dataset, device)
+    client_ids = [c.client_id for c in clients]
 
     server = FederatedServer(
         global_model=global_model, clients=clients, eval_dataloader=eval_loader,
@@ -170,14 +257,18 @@ def _run_job(req: RunRequest, job: Job):
             "round": round_num,
             "accuracy": round_log["eval"].get("accuracy", 0.0),
             "loss": round_log["eval"].get("loss", 0.0),
+            "asr": _evaluate_asr(global_model, eval_loader, device),
         }
-        if isinstance(agg_fn, SpectralFilter):
-            row["flagged_clients"] = list(agg_fn.last_flagged_ids)
-            row["malicious_flagged"] = req.malicious_id in agg_fn.last_flagged_ids
+        view = _per_client_view(agg_fn, client_ids)
+        if view is not None:
+            row["clients"], row["threshold"] = view
+            row["flagged_clients"] = [c["client_id"] for c in row["clients"] if c["excluded"]]
+            row["malicious_flagged"] = req.attack != "none" and req.malicious_id in row["flagged_clients"]
         job.rows.append(row)
 
     return {
         "final_accuracy": job.rows[-1]["accuracy"] if job.rows else None,
+        "final_asr": job.rows[-1]["asr"] if job.rows else None,
         "aggregator": req.aggregator,
         "attack": req.attack,
         "malicious_id": req.malicious_id if req.attack != "none" else None,

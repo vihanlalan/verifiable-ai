@@ -1,52 +1,52 @@
 [
   {
-    "merkle_root": "a383dea74d0f90b4ed9eede2f506a8bc85cc458b43d0d46c9ef70f47faaa6b3e",
+    "merkle_root": "b14ef065d44079be03e66eb4c0a83fb056d86d7ce6ebcc9882a8052b1b14f5fd",
     "round": 1,
-    "accuracy": 0.9321,
-    "timestamp": 1786171143.0297747,
+    "accuracy": 0.8964,
+    "timestamp": 1789281849.3475966,
     "num_clients": 5,
     "proof_merkle_root": "",
     "previous_commit_hash": "aeebad4a796fcc2e15dc4c6061b45ed9b373f26adfc798ca7d2d8cc58182718e",
-    "commit_hash": "bc79bafe8d818cab6786bdaa0e342c44e53b1c4e2dca2d835eff6fc4bd7830c9"
+    "commit_hash": "a0e4e7a12f9939dcde7de4a867013386b325d3702f595ce38483df0f4ebcc40a"
   },
   {
-    "merkle_root": "9806d62b2e054651343666905569be08fad70ef7624ade536c324c73f9d7df37",
+    "merkle_root": "9bf2bbc0c7414ae8ea276e8b8141f4cffbe0e3f444b9b595b2be95a8568605b0",
     "round": 2,
-    "accuracy": 0.94465,
-    "timestamp": 1786171158.5202496,
+    "accuracy": 0.9238,
+    "timestamp": 1789281952.0045047,
     "num_clients": 5,
     "proof_merkle_root": "",
-    "previous_commit_hash": "bc79bafe8d818cab6786bdaa0e342c44e53b1c4e2dca2d835eff6fc4bd7830c9",
-    "commit_hash": "e75026bad29d7643bc0993509c1aa192ccd36fffdc09c663da88e6b93ef7ab37"
+    "previous_commit_hash": "a0e4e7a12f9939dcde7de4a867013386b325d3702f595ce38483df0f4ebcc40a",
+    "commit_hash": "8bff45551c03e5ee648eb892f92d73b886a7328a2db581305f431b14e334b4cd"
   },
   {
-    "merkle_root": "df8acdd67a4c781895cedc1691313731649c8152f5a4c03c72376516a34d7c9f",
+    "merkle_root": "d70d759f54acf79d24f2ccb6b45259e28aa4c740dd805584ecc87a932cd3fdad",
     "round": 3,
-    "accuracy": 0.9542,
-    "timestamp": 1786171174.0265644,
+    "accuracy": 0.9346,
+    "timestamp": 1789281998.7039468,
     "num_clients": 5,
     "proof_merkle_root": "",
-    "previous_commit_hash": "e75026bad29d7643bc0993509c1aa192ccd36fffdc09c663da88e6b93ef7ab37",
-    "commit_hash": "634a5631182e16c5164de8ac866b8fe1c4abe8d0e21a84406a21ad8f33ce92c6"
+    "previous_commit_hash": "8bff45551c03e5ee648eb892f92d73b886a7328a2db581305f431b14e334b4cd",
+    "commit_hash": "efda228438db4722261e6a7b3f4c194ad9928d71cd31c976d07de3f6b6dec7f5"
   },
   {
-    "merkle_root": "59eb52960d37bd5fe7d11ecf807c7598b446bdc810a3cd304fa5db640f486a45",
+    "merkle_root": "9fa3ad4206f8465d17f14faa0da7536c4d8c2b59c678cf1946dacfd42b9f76e3",
     "round": 4,
-    "accuracy": 0.957425,
-    "timestamp": 1786171189.60953,
+    "accuracy": 0.9444,
+    "timestamp": 1789282044.0445085,
     "num_clients": 5,
     "proof_merkle_root": "",
-    "previous_commit_hash": "634a5631182e16c5164de8ac866b8fe1c4abe8d0e21a84406a21ad8f33ce92c6",
-    "commit_hash": "772248904139d4beb2eaecd316202e58c8b005efff060d76a8d4b414d616cef8"
+    "previous_commit_hash": "efda228438db4722261e6a7b3f4c194ad9928d71cd31c976d07de3f6b6dec7f5",
+    "commit_hash": "8303f2161576538c146f8a30ed87c6d7677025dd23922afb48686ff8ce1bb156"
   },
   {
-    "merkle_root": "79b9b06bd61fc17b397853ce929f98399d34ea3b3f326c8258fd280d8183c28b",
+    "merkle_root": "2de2246945ea5fa7cf19a865989d651ad65b19777a63593f967dd91f83764e6e",
     "round": 5,
-    "accuracy": 0.959325,
-    "timestamp": 1786171205.040249,
+    "accuracy": 0.9494,
+    "timestamp": 1789282089.9636257,
     "num_clients": 5,
     "proof_merkle_root": "",
-    "previous_commit_hash": "772248904139d4beb2eaecd316202e58c8b005efff060d76a8d4b414d616cef8",
-    "commit_hash": "06a0d176d0fe43c317c9a1f162dcbfbe6257106d25de0af76f96b221b3ca4aba"
+    "previous_commit_hash": "8303f2161576538c146f8a30ed87c6d7677025dd23922afb48686ff8ce1bb156",
+    "commit_hash": "162d523adf0744ad35a2a98c7e98170955ca58e38d66a052c8f6e7c1838456d3"
   }
 ]

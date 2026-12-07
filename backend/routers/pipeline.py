@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from backend.jobs import Job, jobs
 from fedverify.contracts.blockchain_bridge import BlockchainBridge
 from fedverify.core import FederatedClient, FederatedServer
-from fedverify.core.attackers import MaliciousClient, pairwise_flip
+from fedverify.core.attackers import MaliciousClient, targeted_flip_factory
 from fedverify.core.server import weighted_fedavg
 from fedverify.experiments.run_full_pipeline import CONFIG, load_data, run_traceability_audit
 from fedverify.models import MLPModel
@@ -26,9 +26,14 @@ from fedverify.security import SpectralFilter, ZKVerificationFilter
 router = APIRouter(prefix="/api/pipeline", tags=["pipeline"])
 
 REPO_ROOT = Path(__file__).parents[2]
-PIPELINE_DIR = REPO_ROOT / "checkpoints" / "full_pipeline"
+# Live browser-triggered runs write to their own folder so they never
+# overwrite the recorded run (checkpoints/full_pipeline/) that the paper's
+# figures and the website's replay are generated from.
+PIPELINE_DIR = REPO_ROOT / "checkpoints" / "api_pipeline_live"
 LINEAGE_PATH = PIPELINE_DIR / "lineage.json"
-AUDIT_PATH = PIPELINE_DIR / "traceability_audit.json"
+# run_traceability_audit() always writes here; it is deterministic for a
+# given Verifier.sol, so re-writing it during a live run is harmless.
+AUDIT_PATH = REPO_ROOT / "checkpoints" / "full_pipeline" / "traceability_audit.json"
 
 
 class PipelineRunRequest(BaseModel):
@@ -69,12 +74,17 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
         client_model = global_model.clone()
         if client_id == malicious_id:
             clients.append(
+                # Same sleeper attacker as run_full_pipeline.py: honest until
+                # attack_start_round, then a 3->7 targeted flip scaled 50x.
                 MaliciousClient(
                     client_id=client_id,
                     dataloader=loader,
                     fed_model=client_model,
-                    flip_fn=pairwise_flip,
+                    flip_fn=targeted_flip_factory(CONFIG["source_label"], CONFIG["target_label"]),
                     scale_factor=CONFIG["scale_factor"],
+                    attack_start_round=CONFIG["attack_start_round"],
+                    source_label=CONFIG["source_label"],
+                    target_label=CONFIG["target_label"],
                     enable_zkp=True,
                 )
             )
@@ -143,10 +153,23 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
         PIPELINE_DIR.mkdir(parents=True, exist_ok=True)
         bridge.export_lineage_json(str(LINEAGE_PATH))
 
+        rejected = list(getattr(zk_filter, "last_rejected_ids", []))
+        surviving = [cid for cid in range(len(clients)) if cid not in rejected]
+        raw_scores = getattr(spectral_fn, "last_scores", None)
+        scores_by_client = {}
+        if raw_scores is not None:
+            scores_by_client = {cid: float(v) for cid, v in zip(surviving, raw_scores.tolist())}
+        threshold = getattr(spectral_fn, "last_threshold", None)
+
         _append(
             job,
             phase=4,
             stage="round",
+            malicious_id=malicious_id,
+            attack_active=round_num >= CONFIG["attack_start_round"],
+            tier2_scores_by_client=scores_by_client,
+            tier2_threshold=None if threshold is None else float(threshold),
+            tier2_certificate_sha256=spectral_fn.round_certificate(),
             round=round_num,
             status="running",
             accuracy=accuracy,

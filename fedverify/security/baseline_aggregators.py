@@ -259,12 +259,289 @@ class BulyanAggregator:
 
 
 # ------------------------------------------------------------------
+# CosDefense (Cosine Similarity Filtering)
+# ------------------------------------------------------------------
+
+class MeanDirectionCosineFilter:
+    """
+    Mean-Direction Cosine Filter: filters out updates whose cosine similarity
+    to a robust population-consensus DIRECTION falls in the lower tail of
+    that round's own similarity distribution, defending against
+    direction-reversal and model-steering attacks.
+
+    Naming note: this is NOT a reimplementation of the published CosDefense
+    (Yaldiz, Zhang, Avestimehr, ICLR 2023 workshop, arXiv:2304.00160), which
+    scores each client's LAST-LAYER update against the GLOBAL MODEL's
+    last-layer weights and flags anomalously HIGH similarity (targeting
+    constrain-and-scale attacks that mimic the global direction). This
+    baseline instead scores each client's FULL update against a
+    population-consensus direction and flags anomalously LOW similarity
+    (targeting direction-reversal/steering attacks) -- a related but
+    distinct mechanism. It is named accordingly to avoid misattributing
+    results to the published algorithm.
+
+    The reference direction is the mean of each client's unit-normalized
+    delta (not a raw magnitude-weighted mean) -- see the self-masking fix
+    note in __call__. The exclusion threshold is a dynamic lower Tukey-style
+    fence on the round's own cosine-similarity distribution, not a fixed
+    constant: an earlier version used a fixed `min_similarity=0.0` cutoff,
+    which in practice almost never fires for high-dimensional neural network
+    updates (nearly all clients, honest or malicious, have positive
+    similarity to a consensus direction dominated by hundreds of thousands
+    of largely-agreeing coordinates), making that version of the filter a
+    near-total no-op -- confirmed empirically by its false-positive rate
+    being exactly 0.0 across every condition it was evaluated on. The
+    dynamic fence below reintroduces real, round-relative sensitivity.
+    """
+
+    def __init__(self, sensitivity: float = 1.5, verbose: bool = True):
+        self.sensitivity = sensitivity
+        self.verbose = verbose
+        self.round_num = 0
+        self.last_selected_ids: List[int] = []
+
+    def __call__(self, updates: List[Dict], global_model: FederatedModel) -> Dict[str, torch.Tensor]:
+        self.round_num += 1
+        n = len(updates)
+        if n < 2:
+            return _plain_weighted_average(updates, global_model)
+
+        global_flat = flatten_state_dict(global_model.get_weights())
+        deltas = torch.stack([
+            flatten_state_dict(u["weights"]) - global_flat for u in updates
+        ])  # (n, D)
+
+        norms = deltas.norm(dim=1).clamp_min(1e-12)
+
+        # Reference direction: mean of each client's UNIT-normalized delta,
+        # not the raw (magnitude-weighted) mean used previously. The plain
+        # mean is dominated by whichever client has the largest raw norm --
+        # a magnitude-boosted attacker (e.g. boost_factor=5) pulls the
+        # reference direction toward itself, then scores highly similar to
+        # a reference that is mostly itself, while honest clients (who
+        # never inflated their own norm) look like the outliers relative to
+        # that hijacked reference. This is the same self-masking failure
+        # family fixed in spectral_filter.py's DW-SVD (see its module
+        # docstring), here manifesting through the cosine-similarity
+        # reference vector instead of a variance estimate. Normalizing each
+        # direction to unit length before averaging caps every client's
+        # (including the attacker's) contribution to the reference at the
+        # same magnitude, removing the size-based hijack.
+        unit_dirs = deltas / norms.unsqueeze(1)
+        global_delta = unit_dirs.mean(dim=0)
+        norm_global = global_delta.norm().clamp_min(1e-12)
+
+        cos_sims = (deltas @ global_delta) / (norms * norm_global)
+
+        # Dynamic lower fence: flag clients whose similarity is far BELOW
+        # this round's own median, rather than comparing to a fixed
+        # constant that ignores how tightly honest clients happen to
+        # cluster in a given round.
+        median_sim = torch.median(cos_sims)
+        q1 = torch.quantile(cos_sims, 0.25)
+        q3 = torch.quantile(cos_sims, 0.75)
+        iqr = (q3 - q1).clamp_min(1e-6)
+        lower_fence = median_sim - self.sensitivity * iqr
+
+        selected_updates = []
+        selected_ids = []
+        for i, u in enumerate(updates):
+            if cos_sims[i].item() >= lower_fence.item():
+                selected_updates.append(u)
+                selected_ids.append(u["client_id"])
+
+        if len(selected_updates) == 0:
+            if self.verbose:
+                print(f"  [MeanDirCosine R{self.round_num}] All updates rejected -- using all (fail-safe)")
+            selected_updates = updates
+            selected_ids = [u["client_id"] for u in updates]
+
+        self.last_selected_ids = selected_ids
+        if self.verbose:
+            print(f"\n  +- MeanDirectionCosineFilter(k={self.sensitivity}) -- Round {self.round_num} "
+                  f"(fence={lower_fence.item():.4f}) ----------")
+            for i, u in enumerate(updates):
+                status = "OK SELECTED" if u["client_id"] in selected_ids else "DROPPED"
+                print(f"  |  {u['client_id']:<10} cos_sim={cos_sims[i].item():<10.4f} {status}")
+            print(f"  +-------------------------------------------------------------\n")
+
+        return _plain_weighted_average(selected_updates, global_model)
+
+    @property
+    def __name__(self):
+        return f"MeanDirectionCosineFilter(k={self.sensitivity})"
+
+
+# ------------------------------------------------------------------
+# FLTrust (Cao, Fang, Liu, Jia, Gong, NDSS 2021)
+# ------------------------------------------------------------------
+
+class FLTrustAggregator:
+    """
+    FLTrust (Cao et al., NDSS 2021): the server holds a small, clean "root"
+    dataset (assumed free of Byzantine influence -- a standard FLTrust
+    assumption, not something this paper's other defenses require) and
+    trains its own reference update g0 from the current global weights each
+    round using the exact same local-training path clients use. Each
+    client's update g_i is then trust-scored by the ReLU-clipped cosine
+    similarity to g0 (so a client whose update points in a substantially
+    different direction than the server's own trusted update contributes
+    nothing, while negative contributions are excluded rather than merely
+    down-weighted), and rescaled to g0's own magnitude before averaging --
+    which normalizes away pure magnitude-scaling attacks (e.g. this
+    benchmark's gradient_boosting/backdoor boost factors) without requiring
+    any distributional assumption about the OTHER clients' updates, unlike
+    Krum/Trimmed-Mean/Bulyan/spectral methods.
+
+    Root dataset: a small (root_size samples), fixed, randomly-sampled
+    subset of the same EMNIST-digits training pool used to build client
+    partitions (see run_baseline_comparison.py's get_root_dataset). This
+    benchmark does not enforce disjointness from client partitions --
+    FLTrust's mechanism relies on the root set being clean and
+    representative, not on index-level disjointness from clients' data --
+    but this is disclosed here as a simplification relative to a real
+    deployment, where the root set would typically be curated
+    server-side data no client ever saw.
+    """
+
+    def __init__(self, root_loader, lr: float, local_epochs: int, device, verbose: bool = True):
+        self.root_loader = root_loader
+        self.lr = lr
+        self.local_epochs = local_epochs
+        self.device = device
+        self.verbose = verbose
+        self.round_num = 0
+        self.last_trust_scores = None
+        self.last_client_ids = None
+
+    def __call__(self, updates: List[Dict], global_model: FederatedModel) -> Dict[str, torch.Tensor]:
+        self.round_num += 1
+        from fedverify.core.client import FederatedClient
+
+        global_weights = global_model.get_weights()
+        global_flat = flatten_state_dict(global_weights)
+
+        # Train the server's own trusted reference update g0 on the root
+        # dataset, via the identical train_round() path every client uses.
+        root_model = global_model.clone()
+        root_client = FederatedClient(client_id=-1, dataloader=self.root_loader,
+                                       fed_model=root_model, enable_zkp=False)
+        root_result = root_client.train(global_weights, self.local_epochs, self.lr)
+        g0 = flatten_state_dict(root_result["weights"]) - global_flat
+        g0_norm = g0.norm().clamp_min(1e-12)
+
+        deltas = torch.stack([
+            flatten_state_dict(u["weights"]) - global_flat for u in updates
+        ])  # (n, D)
+        norms = deltas.norm(dim=1).clamp_min(1e-12)
+
+        cos_sims = (deltas @ g0) / (norms * g0_norm)
+        trust_scores = torch.relu(cos_sims)
+        self.last_trust_scores = trust_scores.detach().cpu()
+        self.last_client_ids = [u["client_id"] for u in updates]
+
+        total_trust = trust_scores.sum()
+        if total_trust.item() <= 1e-12:
+            if self.verbose:
+                print(f"  [FLTrust R{self.round_num}] All trust scores zero -- no update this round (fail-safe: keep global weights)")
+            return global_weights
+
+        # Rescale every update to g0's own magnitude before averaging, so a
+        # magnitude-boosted attacker's inflated norm cannot dominate the
+        # weighted sum even if its direction happens to correlate with g0.
+        normalized_deltas = deltas * (g0_norm / norms).unsqueeze(1)
+        aggregated_delta = (trust_scores.unsqueeze(1) * normalized_deltas).sum(dim=0) / total_trust
+
+        if self.verbose:
+            print(f"\n  +- FLTrust -- Round {self.round_num} ----------")
+            for i, u in enumerate(updates):
+                print(f"  |  {u['client_id']:<10} cos_sim={cos_sims[i].item():<10.4f} "
+                      f"trust={trust_scores[i].item():<10.4f}")
+            print(f"  +-------------------------------------------------------------\n")
+
+        new_flat = global_flat + aggregated_delta
+        return unflatten_like(new_flat, global_weights)
+
+    @property
+    def __name__(self):
+        return "FLTrust"
+
+
+# ------------------------------------------------------------------
+# Standard SVD + MAD (the PRE-whitening spectral filter, kept as an
+# explicit baseline once SpectralFilter itself became DW-SVD)
+# ------------------------------------------------------------------
+
+class StandardSVDAggregator:
+    """
+    Plain SVD + median-absolute-deviation spectral filter -- no covariance
+    whitening, no heterogeneity discount. This is what
+    fedverify/security/spectral_filter.py implemented before it was
+    upgraded to Distribution-Whitened SVD (DW-SVD); kept here verbatim as
+    the "Standard SVD" baseline DW-SVD is benchmarked against in Benchmark
+    2, since overwriting the original implementation in place would have
+    left no distinct un-whitened baseline to compare to.
+    """
+
+    def __init__(self, sensitivity: float = 2.0, min_clients: int = 2, verbose: bool = True):
+        self.sensitivity = sensitivity
+        self.min_clients = min_clients
+        self.verbose = verbose
+        self.round_num = 0
+        self.last_flagged_ids: List[int] = []
+        self.last_scores = None
+
+    def __call__(self, updates: List[Dict], global_model: FederatedModel) -> Dict[str, torch.Tensor]:
+        self.round_num += 1
+        self.last_flagged_ids = []
+        n_clients = len(updates)
+        if n_clients <= self.min_clients:
+            return _plain_weighted_average(updates, global_model)
+
+        global_flat = flatten_state_dict(global_model.get_weights())
+        deltas = torch.stack([flatten_state_dict(u["weights"]) - global_flat for u in updates])
+        centered = deltas - deltas.mean(dim=0, keepdim=True)
+
+        try:
+            _, _, Vt = torch.linalg.svd(centered, full_matrices=False)
+            top_eigenvector = Vt[0]
+        except Exception:
+            return _plain_weighted_average(updates, global_model)
+
+        scores = torch.abs(centered @ top_eigenvector)
+        median_score = torch.median(scores)
+        mad = torch.median(torch.abs(scores - median_score))
+        mad_scaled = 1.4826 * mad
+        threshold = median_score + self.sensitivity * mad_scaled
+
+        flagged_ids, safe_updates = [], []
+        for i, update in enumerate(updates):
+            if scores[i] > threshold:
+                flagged_ids.append(update["client_id"])
+            else:
+                safe_updates.append(update)
+
+        if len(safe_updates) < self.min_clients:
+            self.last_flagged_ids = flagged_ids
+            self.last_scores = scores.detach().cpu()
+            return _plain_weighted_average(updates, global_model)
+
+        self.last_flagged_ids = flagged_ids
+        self.last_scores = scores.detach().cpu()
+        return _plain_weighted_average(safe_updates, global_model)
+
+    @property
+    def __name__(self):
+        return f"StandardSVD(k={self.sensitivity})"
+
+
+# ------------------------------------------------------------------
 # Shared helper
 # ------------------------------------------------------------------
 
 def _plain_weighted_average(updates: List[Dict], global_model: FederatedModel) -> Dict[str, torch.Tensor]:
     """Sample-weighted average, used as the terminal aggregator (after
-    Krum/Bulyan selection) and as every class's fail-safe fallback."""
+    Krum/Bulyan/CosDefense selection) and as every class's fail-safe fallback."""
     total_samples = sum(u["num_samples"] for u in updates)
     global_dict = global_model.get_weights()
 
@@ -277,3 +554,4 @@ def _plain_weighted_average(updates: List[Dict], global_model: FederatedModel) -
             weighted_sum += update["weights"][key].float().to(weighted_sum.device) * weight
         out[key] = weighted_sum
     return out
+

@@ -1,239 +1,168 @@
 <div align="center">
 
-# FedVerify — Zero-Trust Security for Decentralised AI
+# FedVerify 2.0 — Three-Tier Verification for Federated Learning
 
-**A five-phase end-to-end security architecture for Federated Learning**
+**Algebraic consistency checking · robust spectral anomaly detection · on-chain enforcement**
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python)](https://python.org)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.x-ee4c2c?logo=pytorch)](https://pytorch.org)
 [![Solidity](https://img.shields.io/badge/Solidity-0.8-363636?logo=solidity)](https://soliditylang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
-[![Dataset: FEMNIST](https://img.shields.io/badge/Dataset-FEMNIST%20(LEAF)-orange)](https://arxiv.org/abs/1812.01097)
 
 </div>
 
 ---
 
-## The Problem
+## The problem
 
-When hospitals, banks, or edge devices collaborate to train a shared AI model — **Federated Learning (FL)** — no participant ever shares their raw data. That privacy guarantee is valuable. But it creates a fundamental vulnerability: **the aggregation server cannot verify whether a client computed its gradient honestly.**
+In federated learning, hospitals, banks or devices train a shared model without sharing raw data. The server therefore can't see how any client produced its update. One malicious client can scale a poisoned update 50× to take over the model, or plant a targeted backdoor (e.g. "3 → 7"), and standard FL leaves no audit trail.
 
-A single malicious participant can:
-- **Poison the global model** by scaling their gradient 50× (model-replacement attack)
-- **Flip targeted predictions** without touching anyone else's data
-- **Leave no forensic trace** — standard FL has no audit trail
+FedVerify 2.0 passes every update through three independent tiers:
 
-> *"The system is fundamentally broken."*
-
-**FedVerify** is a prototype of what a complete, trustless FL system looks like: every gradient is cryptographically attested, every aggregation is defended by spectral anomaly detection, every model version is immutably committed, and the compiler path from source to deployed bytecode is audited.
-
----
-
-## Architecture
+| Tier | Question it answers | Mechanism |
+|------|---------------------|-----------|
+| **1 · Receipt check** | Could this update have come from real training? | **Tensor-SumCheck**: setup-free, Fiat–Shamir sum-check argument that the weight change has rank ≤ the declared sample count. **Groth16** zk-SNARK (91,074 constraints) as the escalation path. |
+| **2 · Peer filter** | Is this update pulling the model where nobody else is? | **DW-SVD**: distribution-whitened SVD projection with a median/MAD threshold (immune to the "self-masking" failure of mean/std yardsticks) and a heterogeneity discount for honest non-IID clients. |
+| **3 · Blockchain judge** | Can anyone rewrite what happened, or cheat without consequence? | **FedVerifyJudge** on an EVM (py-evm): staking + slashing, on-chain Groth16 verification, BMLP hash-chained model lineage, and per-parameter Merkle proofs for single-weight disputes. |
+| **Compiler audit** | Do the compiled contract's security gates still guard every storage write? | Dominator-tree **gate-dominance** analysis on disassembled EVM bytecode, validated by **mutation testing** (gates deliberately deleted). |
 
 ```
-  Federated Clients  ──────────────────────────────────────────────────────┐
-  (hospitals/banks/                                                         |
-   edge devices)                                                            v
-                              ┌─────────────────────────────────────────────┐
-                              │         FedVerify Security Pipeline         │
-                              │                                             │
-  Client update ──[Phase 3]──>│  ZKVerificationFilter                      │
-  + ZK Proof                  │  SumCheckGKR (Fiat-Shamir)                  │
-                              │  Reject forged proofs before aggregation    │
-                              │                 |                           │
-                              │                 v                           │
-                              │  [Phase 2]  SpectralFilter                  │
-                              │  SVD outlier detection                       │
-                              │  Drop statistical anomalies                  │
-                              │                 |                           │
-                              │                 v                           │
-                              │  [Phase 1]  Weighted FedAvg                 │
-                              │  Aggregate surviving updates                 │
-                              └───────────────┬─────────────────────────────┘
-                                              │
-                              [Phase 4] BMLP Commit ──> Merkle-chained ledger
-                              [Phase 5] Traceability ──> AST → IR → EVM audit
+client update ──► Tier 1: Tensor-SumCheck ──(suspicious)──► Groth16 escalation
+                       │ pass
+                       ▼
+                 Tier 2: DW-SVD (median/MAD) ──► drops outliers ──► weighted FedAvg
+                                                                        │
+                 Tier 3: FedVerifyJudge ◄── commitModel / slashClient ◄─┘
+                         (stake, slash, BMLP lineage, Merkle parameter proofs)
 ```
 
 ---
 
-## Five Phases
+## Headline results
 
-### Phase 1 — Model-Agnostic FL Harness
-A clean federated learning loop that works with **any PyTorch model**. Swapping architectures (MLP → GraphSAGE → transformer) requires only implementing the `FederatedModel` interface.
+All numbers below are read from the committed result files. Full write-up: [`results/RESULTS.md`](results/RESULTS.md) and [`paper/main.tex`](paper/main.tex).
 
-**Dataset:** [FEMNIST](https://arxiv.org/abs/1812.01097) (LEAF benchmark, Caldas et al. 2018) — writer-partitioned EMNIST. Each client corresponds to a pool of 100 real handwriting writers, giving genuine (not synthetic) non-IID data distributions.
+**Tier 1, same statement** ([`results/sumcheck_benchmark.json`](results/sumcheck_benchmark.json)): Tensor-SumCheck proves in **2.9 ms** vs **23.36 s** for Groth16 on the identical 8→4→2 SGD step. Tensor-SumCheck is **not** zero-knowledge; Groth16 is. Scaling sweep: a 1M-parameter layer proves in 2.40 s with a ~1.8 KB core proof.
 
-### Phase 2 — SVD Spectral Defence
-Detects poisoning attacks by projecting client updates onto the top singular vector of the centred update matrix. Poisoned gradients are statistical outliers in this projection — they are filtered before aggregation.
+**Tier 2, 175-run grid** ([`results/baseline_comparison_results.json`](results/baseline_comparison_results.json)): 8 clients, 1 attacker, 7 defenses × (4 attacks + all-honest control) × 5 seeds on EMNIST-digits, partitioned with synthetic writer profiles that approximate FEMNIST statistics.
 
-**Threshold:** `median(scores) + k × MAD(scores)` (robust, not sensitive to outlier pollution).
+| Defense | Honest clients excluded | ASR: label flip | ASR: 50× boost | ASR: backdoor | ASR: adaptive-norm backdoor |
+|---|---|---|---|---|---|
+| Standard SVD | 35.6% | 5.6% | 1.7% | 2.2% | 2.5% |
+| **DW-SVD (ours)** | **7.5%** | 4.2% | 1.6% | **59.6%** | 21.1% |
+| Krum | n/a | 2.1% | 2.0% | 1.2% | 3.2% |
+| Trimmed Mean | n/a | 3.6% | 2.8% | 6.7% | 2.7% |
+| Bulyan | n/a | 2.1% | 1.2% | 1.8% | 1.6% |
+| CosDefense | 10.6% | 4.0% | 37.6% | 2.0% | 1.6% |
+| FLTrust (needs clean server data) | 0.0% | 3.3% | 4.7% | 97.7% | 90.7% |
 
-### Phase 3 — SumCheckGKR Zero-Knowledge Proof
-Each client proves their gradient was computed honestly via a non-interactive SumCheck protocol (Fiat-Shamir transform). The verifier runs in O(log D) time — independent of model size.
+DW-SVD cuts false exclusions of honest heterogeneous clients from 35.6% to 7.5%. **It is weak and high-variance against the final-layer backdoor** (59.6% ± 52.7%), where Bulyan and Trimmed Mean are much stronger.
 
-The proof binds the claimed computation to a specific weight transition (pre-training → post-training), preventing replay attacks across rounds.
+**End-to-end 5-round run** ([`checkpoints/full_pipeline/run_telemetry.json`](checkpoints/full_pipeline/run_telemetry.json)): 5 clients on real LEAF-style writer partitions, client 4 a sleeper that switches to a 50×-scaled 3→7 flip in round 5.
 
-### Phase 4 — Blockchain Model Lineage Protocol (BMLP)
-After every aggregation round, the global model is committed as a Merkle-rooted, SHA-256 chained record — an immutable audit trail of every model version. Implemented as a Python simulation bridge (`blockchain_bridge.py`) that mirrors the `Verifier.sol` Solidity contract.
+| Round | Accuracy | Tier-2 outcome |
+|---|---|---|
+| 1 | 89.64% | honest client 0 excluded (false positive) |
+| 2 | 92.38% | honest client 0 excluded (false positive) |
+| 3 | 93.46% | honest client 0 excluded (false positive) |
+| 4 | 94.44% | honest client 0 excluded (false positive) |
+| 5 | **94.94%** | **attacker (client 4) excluded**: score 42.15 vs threshold 5.68 |
 
-### Phase 5 — Dual-Layer Traceability Audit
-Proves that the compiled `Verifier.sol` bytecode faithfully implements the source security intent. Maps each security-critical construct (every `require()`, `modifier`, state mutation, and event) through the full compilation chain:
+All five commits form an intact BMLP hash chain; the traceability audit verifies 51/51 guard-dominance entries in `Verifier.sol`.
 
-```
-Solidity source → AST node → LLVM IR → EVM opcode → bytecode offset
-```
+**Tier 3 gas** ([`results/gas_report.json`](results/gas_report.json), py-evm): `submitUpdateWithSnarkProof` 387,712 gas (≈ $29 on L1 / ≈ $0.14 on an L2, under the price assumptions in the file); `verifyParameterProof` 29,860–45,190 gas for depth 4–16; `slashClient` 39,786 gas.
 
-Each transition is cryptographically bound by SHA-256 hashes.
-
----
-
-## Results
-
-> Full results with all figures: [`results/RESULTS.md`](results/RESULTS.md)
-
-### Convergence (FEMNIST, 5 rounds)
-
-| Round | Test Accuracy | Merkle Root (prefix) |
-|-------|-------------|---------------------|
-| 1 | 93.26% | `dd3dfa98c254...` |
-| 2 | 94.62% | `2d771217529f...` |
-| 3 | 95.40% | `44a5ee1bfd10...` |
-| 4 | 95.76% | `b6aa2f35ca15...` |
-| **5** | **95.90%** | `8d9218ed7c3e...` |
-
-### Security benchmark
-
-| Scenario | Final Accuracy | Attack Success Rate |
-|----------|---------------|-------------------|
-| Baseline (no attack) | 97.18% | 0.78% |
-| Undefended (label-flip, round 5) | **11.35%** | **100%** — model collapsed |
-| **FedVerify** | **96.97%** | **0.68%** — attack neutralised |
-
-### Pipeline validation
-
-| Phase | Component | Status |
-|-------|-----------|--------|
-| 1 | Federated Learning on FEMNIST | ✅ 95.90% accuracy |
-| 2 | SVD Spectral Filter | ✅ Malicious client dropped |
-| 3 | SumCheckGKR ZKP | ✅ Forged proof rejected |
-| 4 | BMLP chain | ✅ 5 commits, intact |
-| 5 | Traceability (35/35) | ✅ All constructs verified |
-
----
-
-## Repository Structure
-
-```
-verifiable-ai/
-├── fedverify/                    # Core Python package
-│   ├── core/                     # FL engine (server, client, partitioner, attackers)
-│   ├── data/                     # Dataset loaders
-│   │   └── femnist.py            # FEMNIST writer-partitioned loader (LEAF benchmark)
-│   ├── models/                   # Model registry (MLP, GraphSAGE)
-│   ├── security/                 # Defence layers
-│   │   ├── spectral_filter.py    # Phase 2: SVD anomaly detection
-│   │   ├── zkp_prover.py         # Phase 3: SumCheckGKR prover + verifier
-│   │   └── traceability.py       # Phase 5: AST → IR → EVM audit
-│   ├── contracts/                # Phase 4: on-chain simulation
-│   │   ├── blockchain_bridge.py  # Python mirror of Verifier.sol
-│   │   └── Verifier.sol          # Solidity Autonomous Judge contract
-│   └── experiments/              # Runnable entry points
-│       ├── run_full_pipeline.py  # Complete 5-phase experiment
-│       ├── run_mlp.py            # Phase 1 only (MLP baseline)
-│       ├── run_mlp_phase2.py     # Phase 1–2 (+ spectral)
-│       └── run_graphsage.py      # GraphSAGE variant
-├── contracts/
-│   └── Verifier.sol              # Canonical Solidity contract source
-├── scripts/
-│   ├── gate_dominance.py         # CFG dominance analyser for EVM bytecode
-│   ├── traceability.py           # Standalone traceability CLI
-│   └── compile_to_combined.js    # Compile Verifier.sol to combined-json
-├── results/
-│   ├── RESULTS.md                # Full experimental results
-│   └── figures/                  # All 6 result plots (PNG)
-├── requirements.txt
-├── README.md
-└── LICENSE
-```
+**Compiler audit**: `scripts/mutation_test_judge.py` passes 6/6 (3 functions × optimizer OFF/ON with the legacy optimizer): honest contracts pass, and every gate-deleted mutant is caught.
 
 ---
 
 ## Quickstart
 
-### 1. Install dependencies
-
 ```bash
 python -m venv .venv
-# Windows:
-.\.venv\Scripts\Activate.ps1
-# Linux/macOS:
-source .venv/bin/activate
-
+.\.venv\Scripts\Activate.ps1        # Windows  (Linux/macOS: source .venv/bin/activate)
 pip install -r requirements.txt
+cd frontend && npm install && cd ..
 ```
 
-> **PyTorch**: The `requirements.txt` pins CPU PyTorch. For GPU support, install from https://pytorch.org/get-started/locally/ first.
+The Groth16 path needs Node.js plus the circom/snarkjs build described in [`fedverify/security/circuits/README.md`](fedverify/security/circuits/README.md).
 
-### 2. Run the complete 5-phase pipeline
+### Interactive website (5-step guided demo)
 
 ```bash
-python -m fedverify.experiments.run_full_pipeline
+python -m uvicorn backend.main:app --port 8000     # terminal 1
+cd frontend && npm run dev                          # terminal 2 → http://localhost:5173
 ```
 
-This will:
-- Download FEMNIST (EMNIST-digits, ~562MB, once only)
-- Partition data into 5 writer-based non-IID clients
-- Run 5 FL rounds with 1 malicious client (client 4, label-flip ×50)
-- Apply ZKP verification → spectral filtering → FedAvg each round
-- Commit each round's model to the BMLP chain
-- Audit `Verifier.sol` traceability
+| Screen | What it shows live |
+|---|---|
+| 1 · Big Picture | Clickable pipeline map; replay of the recorded 5-round run; optional live re-run |
+| 2 · Receipt Check | Tensor-SumCheck vs Groth16 on honest / forged / label-poisoned updates |
+| 3 · Peer Filter | Self-masking demo, false-alarm comparison, live attack-vs-defense lab, full scorecard |
+| 4 · Blockchain Judge | Deploy, stake, on-chain proof check, slash, lineage chain, single-weight Merkle audit, cost translator |
+| 5 · Safety Inspector | Gate-dominance + mutation tests as a function × optimizer matrix |
 
-Expected runtime: **~4 minutes on CPU**.
+Live re-runs from the website write to `checkpoints/api_pipeline_live/`, never over the recorded run.
 
-### 3. Run only the traceability audit
+### Experiments
 
 ```bash
-python scripts/traceability.py contracts/Verifier.sol
+python run_all_experiments.py            # every step below, with a PASS/FAIL summary
+make test                                # scripts/mutation_test_judge.py
+python -m fedverify.experiments.run_full_pipeline          # 5-round end-to-end run (~4 min CPU)
+python -m fedverify.experiments.run_sumcheck_benchmark     # Tier 1 benchmark
+python -m fedverify.experiments.run_gas_benchmark          # Tier 3 gas
+python -m fedverify.experiments.run_baseline_comparison    # 175-run Tier 2 grid (hours on CPU)
+make results                                               # regenerate figures + results/RESULTS.md from the JSON
 ```
 
-### 4. Individual experiments
+> Re-running the benchmarks overwrites `results/*.json`. Timings are machine-dependent, so numbers will drift from the paper's.
 
-```bash
-# Phase 1 only (plain FedAvg, no defence)
-python -m fedverify.experiments.run_mlp
+---
 
-# Phases 1–2 (spectral filter added)
-python -m fedverify.experiments.run_mlp_phase2
+## Repository structure
+
+```
+backend/                  FastAPI service the website calls (routers: snark, fl, chain, pipeline, results, audit)
+frontend/                 React + Vite website (src/pages: the 5 story screens + Benchmarks)
+fedverify/
+  core/                   FL engine: server, client, partitioner, attackers, adaptive_attackers
+  security/               tensor_sumcheck.py (Tier 1), snark_prover.py + circuits/ (Groth16),
+                          spectral_filter.py (Tier 2 DW-SVD), baseline_aggregators.py, zkp_prover.py
+  contracts/              Verifier.sol / GradientStepVerifier.sol, onchain_bridge.py (py-evm),
+                          parameter_merkle.py, blockchain_bridge.py (Python simulator)
+  experiments/            all runnable experiments
+scripts/                  gate_dominance.py, audit_gate.py, mutation_test_judge.py, generate_figures.py, generate_results_md.py
+results/                  benchmark JSON, RESULTS.md, figures/
+checkpoints/full_pipeline/  recorded 5-round run: run_telemetry.json, lineage.json, traceability_audit.json
+paper/                    main.tex (figures come from results/figures/; compile from paper/ with pdflatex/latexmk)
+presentation/             5-minute demo speaker script
 ```
 
 ---
 
-## Research Limitations (Honesty Gaps)
+## Known limitations
 
-This is a research prototype. The following are known and deliberately documented:
-
-| Layer | Limitation |
-|-------|-----------|
-| **ZKP (Phase 3)** | `zkp_prover.py` implements the correct SumCheck + Fiat-Shamir mathematical structure but is not a production cryptographic library. Proofs are floating-point, not field-arithmetic. The claim is architectural. |
-| **Spectral Filter (Phase 2)** | Formal false-positive rates on real non-IID (FEMNIST) have not been established. Honest but heterogeneous clients (writers with unusual digit distributions) can be flagged. |
-| **zkEVM** | The traceability auditor is validated against standard EVM `solc` output. Compilation to zkEVM (`zksolc`) is architecturally identical but not empirically tested. Noted as future work. |
-| **Threat model** | Evaluated against a 50× gradient-scaling label-flip attack. Adaptive attacks (gradient clipping evasion, norm-bounded poisoning) are not tested. |
-| **Blockchain** | `BlockchainBridge` simulates on-chain behaviour in Python. Production deployment via Web3.py to a live EVM chain is not included. |
+1. **Tier 2 runs off-chain.** The contract receives the spectral score as an argument; it does not re-verify the SVD/MAD computation. Each round now logs a SHA-256 certificate of the exact DW-SVD statistics (`tier2_certificate_sha256` in the run telemetry). Anyone holding the same updates can recompute and check the decision, but this narrows the trust gap rather than closing it.
+2. **The Tier-1 rank bound does not bind in live multi-sample rounds.** The declared samples × epochs exceeds the 64–128 layer width. It binds in the B=4 reference circuit and the wide-layer sweep.
+3. **DW-SVD vs subtle backdoors:** weak and high-variance (see table).
+4. **Statistical/threat scope:** 5 seeds, f = 1 of 8, black-box attacks in the grid. Gray/white-box attacker classes exist in `adaptive_attackers.py` but are not in the table. No formal significance tests.
+5. **Compiler audit scope:** mutants delete `require()` gates by hand rather than replaying historical compiler bugs. `--via-ir` is **not yet supported** by the auditor: under via-IR, solc maps every `JUMPI` to the whole-contract source range, so source-map-based gate localization cannot find the gate.
+6. **Cost:** on-chain Groth16 verification is ≈ $29 per update on L1 under the stated assumptions; an L2 rollup is the practical target.
 
 ---
 
 ## References
 
-- McMahan et al., *Communication-Efficient Learning of Deep Networks from Decentralized Data*, AISTATS 2017 (FedAvg)
+- McMahan et al., *Communication-Efficient Learning of Deep Networks from Decentralized Data*, AISTATS 2017
 - Blanchard et al., *Machine Learning with Adversaries: Byzantine Tolerant Gradient Descent*, NeurIPS 2017
-- Caldas et al., *LEAF: A Benchmark for Federated Settings*, arXiv:1812.01097, 2018
-- Lund & Fortnow, *Algebraic Methods for Interactive Proof Systems*, JACM 1992 (SumCheck)
-- Ethereum Yellow Paper, Appendix H (EVM opcodes)
-- Jiang et al., *Semantic Gaps in Solidity Smart Contracts*, 2018
+- Cao et al., *FLTrust: Byzantine-robust Federated Learning via Trust Bootstrapping*, NDSS 2021
+- Caldas et al., *LEAF: A Benchmark for Federated Settings*, arXiv:1812.01097
+- Lund, Fortnow, Karloff & Nisan, *Algebraic Methods for Interactive Proof Systems*, JACM 1992
+- Groth, *On the Size of Pairing-based Non-interactive Arguments*, EUROCRYPT 2016
+- Tsankov et al., *Securify: Practical Security Analysis of Smart Contracts*, CCS 2018
 
----
+Full bibliography: `paper/main.tex`.
 
 ## License
 

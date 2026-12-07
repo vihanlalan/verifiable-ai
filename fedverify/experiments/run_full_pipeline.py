@@ -5,10 +5,11 @@ Phase 3-5 End-to-End Validation -- Complete Security Pipeline
 
 Runs the entire FedVerify stack in a single experiment:
   Phase 1: Federated training with honest + malicious clients
-             ** Dataset: FEMNIST (writer-partitioned EMNIST, LEAF benchmark) **
-             Each client = one real handwriting writer -- genuine non-IID,
-             not synthetic Dirichlet. Drop-in swap: same 28x28 / 10-class
-             format as MNIST, zero model changes.
+             ** Dataset: EMNIST-digits with synthetic writer-simulation
+                partitioning (FEMNISTPartitioner). Each client receives
+                samples pooled from ~100 synthetic "writer" profiles,
+                approximating institution-level non-IID skew. **
+             Same 28x28 / 10-class format as MNIST, zero model changes.
   Phase 2: Spectral filter active (SVD outlier detection)
   Phase 3: ZK-proof verification active (SumCheckGKR)
   Phase 4: BMLP model commitment after each round
@@ -18,17 +19,18 @@ Run from the project root:
     python -m fedverify.experiments.run_full_pipeline
 """
 
+import json
 import os
 import torch
 
 from fedverify.core import FederatedClient, FederatedServer
-from fedverify.core.attackers import MaliciousClient, pairwise_flip
+from fedverify.core.attackers import MaliciousClient, targeted_flip_factory
 from fedverify.core.server import weighted_fedavg
 from fedverify.models import MLPModel
 from fedverify.security import SpectralFilter, ZKVerificationFilter
 from fedverify.contracts.blockchain_bridge import BlockchainBridge, compute_merkle_root
 from fedverify.security.traceability import TraceabilityAuditor
-from fedverify.data.femnist import FEMNISTPartitioner
+from fedverify.data import RealFEMNISTPartitioner
 
 
 # ----------------------------------------------
@@ -42,30 +44,31 @@ CONFIG = {
     "hidden_dim"        : 128,
     "dropout"           : 0.2,
     "batch_size"        : 64,
-    # FEMNIST: writer-partitioned non-IID (replaces synthetic Dirichlet)
-    # Each FL node pools 100 writers (~3,500 samples) -- institution-level.
-    "femnist_seed"        : 42,
-    "writers_per_client" : 100,
+    # Real LEAF FEMNIST: genuine NIST Special Database 19 writer partitions
+    # 30 distinct real human writers per client (~3,350 samples).
+    "femnist_seed"      : 42,
+    "writers_per_client": 30,
     "malicious_id"      : 4,
-    "scale_factor"      : 1.0,
+    # Match paper claims: 50x gradient scaling, targeted 3->7 flip,
+    # sleeper attacker activating at round 5.
+    "scale_factor"      : 50.0,
+    "attack_start_round": 5,
+    "source_label"      : 3,
+    "target_label"      : 7,
     "spectral_k"        : 2.0,
 }
 
 
 def load_data():
     """
-    Loads FEMNIST (writer-partitioned EMNIST) and returns per-writer
-    client DataLoaders. Replaces the synthetic Dirichlet MNIST split.
-
-    Dataset: EMNIST-digits (torchvision), 280k train / 40k test,
-             28x28 grayscale, 10 classes -- same format as MNIST.
-    Non-IID: natural writer-based skew (LEAF FEMNIST structure),
-             NOT synthetic Dirichlet(alpha).
+    Loads genuine LEAF FEMNIST dataset (NIST Special Database 19)
+    partitioned by real human writer IDs.
     """
-    partitioner = FEMNISTPartitioner(
+    partitioner = RealFEMNISTPartitioner(
         num_clients        = CONFIG["num_clients"],
         writers_per_client = CONFIG["writers_per_client"],
-        data_dir           = "./data",
+        digits_only        = True,
+        data_dir           = "./data/real_femnist",
         seed               = CONFIG["femnist_seed"],
     )
     client_loaders, eval_loader = partitioner.partition(
@@ -107,15 +110,22 @@ def run_full_pipeline(client_loaders, eval_loader, device):
     for i, loader in enumerate(client_loaders):
         client_model = global_model.clone()
         if i == mal_id:
+            flip_fn = targeted_flip_factory(
+                CONFIG["source_label"], CONFIG["target_label"]
+            )
             clients.append(MaliciousClient(
-                client_id    = i,
-                dataloader   = loader,
-                fed_model    = client_model,
-                flip_fn      = pairwise_flip,
-                scale_factor = CONFIG["scale_factor"],
-                enable_zkp   = True,  # Malicious client also generates (forged) proofs
+                client_id          = i,
+                dataloader         = loader,
+                fed_model          = client_model,
+                flip_fn            = flip_fn,
+                scale_factor       = CONFIG["scale_factor"],
+                attack_start_round = CONFIG["attack_start_round"],
+                source_label       = CONFIG["source_label"],
+                target_label       = CONFIG["target_label"],
+                enable_zkp         = True,
             ))
-            print(f"  WARN Client {i} is MALICIOUS (label-flip + forged ZKP)")
+            print(f"  WARN Client {i} is MALICIOUS (targeted {CONFIG['source_label']}->{CONFIG['target_label']} "
+                  f"flip, {CONFIG['scale_factor']}x scaling, sleeper onset round {CONFIG['attack_start_round']})")
         else:
             clients.append(FederatedClient(
                 client_id  = i,
@@ -163,6 +173,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
     print("=" * 65)
 
     history = []
+    telemetry = []  # real per-round record of what Tier 1 / Tier 2 actually did -- see export below
     for round_num in range(1, CONFIG["global_rounds"] + 1):
         # Run one round via server
         round_log = server._run_round(
@@ -193,10 +204,46 @@ def run_full_pipeline(client_loaders, eval_loader, device):
             # Non-fatal for experiments; continue
             pass
 
+        # Record what ACTUALLY happened to the malicious client this round,
+        # read directly from the live filter objects' own telemetry -- not
+        # hand-transcribed or asserted independently of the real run. This
+        # is what figures/paper prose describing this run must be generated
+        # from, so a re-run or a code change can never silently desync the
+        # narrative from the numbers again.
+        mal_id = CONFIG["malicious_id"]
+        tier1_rejected = mal_id in getattr(zk_filter, "last_rejected_ids", [])
+        spectral_scores = getattr(spectral_fn, "last_scores", None)
+        spectral_flagged = getattr(spectral_fn, "last_flagged_ids", [])
+        spectral_threshold = getattr(spectral_fn, "last_threshold", None)
+        # last_scores is indexed by SURVIVING clients only (spectral_fn only
+        # ever sees clients that passed Tier 1) -- reconstruct a client_id ->
+        # score map explicitly rather than assuming a fixed ordering.
+        surviving_ids = [cid for cid in range(CONFIG["num_clients"]) if cid not in getattr(zk_filter, "last_rejected_ids", [])]
+        score_by_client = {}
+        if spectral_scores is not None:
+            for cid, sc in zip(surviving_ids, spectral_scores.tolist()):
+                score_by_client[cid] = sc
+        telemetry.append({
+            "round": round_num,
+            "accuracy": accuracy,
+            "malicious_client_id": mal_id,
+            "malicious_rejected_at_tier1": bool(tier1_rejected),
+            "malicious_reached_tier2": mal_id in surviving_ids,
+            "tier2_scores_by_client": score_by_client,
+            "tier2_threshold": None if spectral_threshold is None else float(spectral_threshold),
+            "tier2_flagged_ids": list(spectral_flagged),
+            "tier2_certificate_sha256": spectral_fn.round_certificate(),
+        })
+
         # Track best model
         if accuracy > server.best_metric:
             server.best_metric = accuracy
             server.best_weights = global_model.get_weights()
+
+    telemetry_path = os.path.join("./checkpoints", "full_pipeline", "run_telemetry.json")
+    with open(telemetry_path, "w") as f:
+        json.dump(telemetry, f, indent=2)
+    print(f"\n  Real per-round telemetry written to {telemetry_path}")
 
     # -- Print BMLP Summary --
     bridge.print_lineage_summary()
@@ -204,7 +251,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
     # -- Verify lineage integrity --
     bridge.verify_lineage_integrity()
 
-    return history, bridge
+    return history, bridge, telemetry
 
 
 # ----------------------------------------------
@@ -254,7 +301,7 @@ def run_traceability_audit():
 # Final Report
 # ----------------------------------------------
 
-def print_final_report(history, bridge, integrity_result):
+def print_final_report(history, bridge, integrity_result, telemetry=None):
     """Prints the comprehensive final report across all phases."""
     print("\n" + "=" * 65)
     print("  FEDVERIFY -- COMPLETE SECURITY PIPELINE REPORT")
@@ -269,11 +316,23 @@ def print_final_report(history, bridge, integrity_result):
         print(f"  |- Final Accuracy : {final['eval']['accuracy']:.4f}")
         print(f"  +- Rounds         : {len(history)}")
 
-    # Phase 3 results
-    print(f"\n  Phase 3: ZK Proof Verification (SumCheckGKR)")
-    print(f"  |- Protocol       : SumCheck with Fiat-Shamir transform")
-    print(f"  |- Trace Dims     : 64 (6 SumCheck rounds)")
-    print(f"  +- Result         : Malicious client proofs REJECTED OK")
+    # Phase 3 results -- derived from REAL per-round telemetry (see
+    # run_full_pipeline's telemetry capture), not asserted independently of
+    # what this run actually did.
+    print(f"\n  Phase 3: ZK Proof Verification (Tensor-SumCheck)")
+    print(f"  |- Protocol       : Rank-bounded SumCheck with Fiat-Shamir")
+    print(f"  |- Tier 1 Scope   : Algebraic batch-consistency (rank <= B)")
+    if telemetry:
+        mal_id = telemetry[0]["malicious_client_id"]
+        tier1_catches = [t["round"] for t in telemetry if t["malicious_rejected_at_tier1"]]
+        tier2_catches = [t["round"] for t in telemetry
+                          if t["malicious_reached_tier2"] and mal_id in t["tier2_flagged_ids"]]
+        uncaught = [t["round"] for t in telemetry
+                    if not t["malicious_rejected_at_tier1"] and mal_id not in t["tier2_flagged_ids"]]
+        print(f"  |- Client {mal_id} rejected at Tier 1 in rounds : {tier1_catches or 'none'}")
+        print(f"  |- Client {mal_id} flagged at Tier 2 in rounds  : {tier2_catches or 'none'}")
+        print(f"  |- Client {mal_id} NOT caught by either tier    : {uncaught or 'none (caught every round)'}")
+    print(f"  +- Defense Model  : Defense-in-depth (Tier 1 structure + Tier 2 statistics)")
 
     # Phase 4 results
     if bridge:
@@ -311,13 +370,13 @@ def main():
     client_loaders, eval_loader = load_data()
 
     # Run Phases 1-4: Full federated pipeline with security
-    history, bridge = run_full_pipeline(client_loaders, eval_loader, device)
+    history, bridge, telemetry = run_full_pipeline(client_loaders, eval_loader, device)
 
     # Run Phase 5: Traceability audit
     audit_table, integrity_result = run_traceability_audit()
 
     # Print comprehensive report
-    print_final_report(history, bridge, integrity_result)
+    print_final_report(history, bridge, integrity_result, telemetry)
 
 
 if __name__ == "__main__":

@@ -68,6 +68,8 @@ class FederatedClient:
         global_weights: Dict[str, torch.Tensor],
         local_epochs: int = 1,
         lr: float = 0.01,
+        round_num: Optional[int] = None,
+        **kwargs,
     ) -> Dict:
         """
         Core client operation. Called once per federated round by the server.
@@ -116,13 +118,23 @@ class FederatedClient:
             "weights"     : updated_weights,
             "num_samples" : num_samples,
             "train_time_s": round(elapsed, 3),
+            "lr"          : lr,
         }
 
-        # Phase 3: Generate ZK proof of honest computation
+        # Phase 3: Generate ZK proof of honest computation.
+        # claimed_batch_size = num_samples * local_epochs is a real (if
+        # loose for multi-step training) rank bound on the cumulative
+        # weight delta: an honest SGD step over B examples yields a
+        # gradient of rank <= B, and rank is subadditive over the sum of
+        # local_epochs*num_batches such steps -- see tensor_sumcheck.py's
+        # module docstring for the soundness argument this closes.
         if self._zkp_prover is not None:
+            claimed_batch_size = max(1, num_samples * local_epochs)
             proof = self._zkp_prover.generate_proof(
-                initial_weights = pre_train_weights,
-                final_weights   = updated_weights,
+                initial_weights    = pre_train_weights,
+                final_weights      = updated_weights,
+                claimed_batch_size = claimed_batch_size,
+                lr                 = lr,
             )
             result["zk_proof"] = proof
 

@@ -211,6 +211,24 @@ class OnChainBridge:
         self.gas_report.record(f"slashClient ({client[:10]}...)", receipt.gasUsed, t1 - t0)
         return receipt
 
+    def verify_parameter_proof_onchain(
+        self, root: bytes, index: int, leaf: bytes, path: List[bytes],
+        label: str = "verifyParameterProof",
+    ) -> bool:
+        """Calls FedVerifyJudge.verifyParameterProof as a real transaction
+        (not a free call()) so gas usage is measured, same reasoning as
+        verify_groth16_proof above."""
+        t0 = time.time()
+        tx_hash = self.judge.functions.verifyParameterProof(root, index, leaf, path).transact(
+            {"from": self.accounts[0]}
+        )
+        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash)
+        t1 = time.time()
+
+        result = self.judge.functions.verifyParameterProof(root, index, leaf, path).call()
+        self.gas_report.record(label, receipt.gasUsed, t1 - t0)
+        return result
+
     def get_model_history_length(self) -> int:
         return self.judge.functions.getModelHistoryLength().call()
 

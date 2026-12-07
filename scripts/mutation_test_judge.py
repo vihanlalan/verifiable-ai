@@ -93,14 +93,16 @@ def _make_mutant(tmp_dir: Path, needle: str, replacement: str, tag: str) -> Path
     return mutant_path
 
 
-def run_target(target: dict) -> bool:
-    print(f"\n{'=' * 70}\n{target['name']}\n{'=' * 70}")
+def run_target(target: dict, optimize: bool, via_ir: bool = False) -> bool:
+    mode = f"optimizer={'ON' if optimize else 'OFF'}" + (" viaIR" if via_ir else "")
+    print(f"\n{'=' * 70}\n{target['name']}  [{mode}]\n{'=' * 70}")
 
     print("  Auditing HONEST contract...")
     honest_result = audit(
         CANONICAL_SOL, CONTRACT_NAME, target["function_name"],
         target["gate_text"], target["mutation_text"], verbose=False,
         gate_scope_modifier=target["gate_scope_modifier"],
+        optimize=optimize, via_ir=via_ir,
     )
     honest_ok = honest_result["all_dominate"]
     print(f"    all_dominate = {honest_ok}")
@@ -115,6 +117,7 @@ def run_target(target: dict) -> bool:
                 mutant_path, CONTRACT_NAME, target["function_name"],
                 target["gate_text"], target["mutation_text"], verbose=False,
                 gate_scope_modifier=target["gate_scope_modifier"],
+                optimize=optimize, via_ir=via_ir,
             )
             mutant_ok = mutant_result["all_dominate"]
             print(f"    all_dominate = {mutant_ok}")
@@ -140,15 +143,37 @@ def run_target(target: dict) -> bool:
 
 
 def main():
-    results = [run_target(t) for t in TARGETS]
+    # Phase 5.1: prove the dominance analysis holds not just on unoptimized
+    # bytecode (the default, safest case) but also under solc's optimizer
+    # -- exactly the setting where compiler-introduced inlining/dead-code
+    # elimination could plausibly break a naive source-map assumption.
+    modes = [
+        {"optimize": False, "via_ir": False},
+        {"optimize": True, "via_ir": False},
+        # NOT YET SUPPORTED: {"optimize": True, "via_ir": True}. Under
+        # --via-ir, solc 0.8.x attributes every JUMPI's source-map entry to
+        # the whole contract range, so audit_gate's source-map-based gate
+        # localization finds no JUMPI inside the require() and raises on the
+        # HONEST contract. Supporting via-IR needs a different localization
+        # strategy (e.g. matching the revert-reason string's PUSH data to its
+        # guarding JUMPI). Until then paper/main.tex Table 1's via-IR rows are
+        # not reproduced by this script.
+    ]
+
+    all_results = {}
+    for mode in modes:
+        key = f"optimize={mode['optimize']},via_ir={mode['via_ir']}"
+        all_results[key] = [run_target(t, **mode) for t in TARGETS]
 
     print(f"\n{'=' * 70}")
-    for target, ok in zip(TARGETS, results):
-        print(f"  {'PASS' if ok else 'FAIL'}: {target['name']}")
+    for key, results in all_results.items():
+        print(f"  [{key}]")
+        for target, ok in zip(TARGETS, results):
+            print(f"    {'PASS' if ok else 'FAIL'}: {target['name']}")
     print("=" * 70)
 
-    overall = all(results)
-    print("\nALL MUTATION TESTS PASSED" if overall else "\nSOME MUTATION TESTS FAILED")
+    overall = all(ok for results in all_results.values() for ok in results)
+    print("\nALL MUTATION TESTS PASSED (optimizer OFF and ON)" if overall else "\nSOME MUTATION TESTS FAILED")
     sys.exit(0 if overall else 1)
 
 

@@ -44,3 +44,16 @@ node_modules/
 # scratch benchmarking / diagnostic artifacts
 /bench_tmp/
 /results/*_combined.json
+
+# Real FEMNIST parquet (~190 MB), auto-downloaded by fedverify/data/real_femnist.py
+/data/real_femnist/
+*.parquet
+
+# Website/live-run outputs (the recorded run in checkpoints/full_pipeline/ IS tracked)
+/checkpoints/api_pipeline_live/
+/checkpoints/api_fl_playground/
+frontend/dist/
+build/
+
+# local archive of superseded drafts (not published)
+/_archive/

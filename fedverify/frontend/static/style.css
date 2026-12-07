@@ -1,6 +1,0 @@
-body { font-family: Arial, sans-serif; background: #f7f9fc; color: #222; }
-.container { max-width: 900px; margin: 32px auto; padding: 24px; background: #fff; border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,0.06); }
-h1 { margin-top: 0; }
-section { margin-bottom: 18px; }
-button { background: #2563eb; color: #fff; padding: 8px 14px; border: none; border-radius: 6px; cursor: pointer; }
-pre { background: #0f172a; color: #e6eef8; padding: 12px; border-radius: 6px; overflow: auto; }
