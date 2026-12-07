@@ -2,7 +2,8 @@
 
 install:
 	pip install -r requirements.txt
-	cd frontend && npm install
+	npm install                    # circom/snarkjs/solc tooling (root package.json)
+	cd frontend && npm install     # website
 
 test:
 	python scripts/mutation_test_judge.py
