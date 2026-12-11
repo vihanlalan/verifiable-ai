@@ -255,6 +255,17 @@ Tensor-SumCheck & 1,000,000 & 2.400 & 1.195 & 1,762 B \\
 
 On this fixed same-statement comparison, Tensor-SumCheck's prover is approximately $7{,}800\times$ faster than Groth16's ($23.360/0.003$), with no trusted setup required; we report this as a cost datapoint for two systems proving \emph{different} statements (Groth16's circuit additionally proves the forward/backward computation itself, not only the rank-bounded algebraic identity Tensor-SumCheck checks) and not as a same-guarantee speed comparison.
 
+\subsection{Evidence-Guided Proof Sampling for Local Updates}
+\label{sec:proof_sampling}
+
+Proof of Sampling (PoSP) schedules independent recomputation after a result is submitted and supports an honest equilibrium under explicit economic and arbitration assumptions~\cite{zhang2025posp}. VeriML uses randomly selected training iterations to reduce proof costs~\cite{zhao2019veriml}. We adapt post-commitment challenges to FedVerify's Tier~1 and use each client's recent audit evidence to allocate computation. A client submits its weights and a SHA-256 commitment to the gradient trace. After collecting submissions, the coordinator draws a fresh nonce and derives the audit mode and proof-step indices from domain-separated HMAC-SHA-256 inputs that include the round, client identity, and trace commitment. The client produces the requested Tensor-SumCheck proofs on demand. The coordinator validates the commitment and replays the optimizer over every step to bind the trace to the submitted trainable weights.
+
+Each client starts with a full rank scan and up to four sampled proof steps. Two consecutive rounds with verified proofs and no DW-SVD flag qualify the next update for an audit that checks ranks and requests proofs at up to two steps. For an eligible client, a separate 25\% draw restores the full scan and four-step budget. A missing or failed submission or a DW-SVD flag resets eligibility. Verified updates proceed through DW-SVD, weighted FedAvg, and model-lineage logging. This policy measures recent audit evidence and can miss poisoned training or rank-bounded forgeries.
+
+For $T$ committed steps containing $b$ detectable rank violations, a uniform sample of $k$ steps without replacement misses every violation with probability $\binom{T-b}{k}/\binom{T}{k}$. For an eligible client with $b>0$, the independent full-scan draw multiplies that probability by $0.75$. The coordinator still receives the full gradient trace. The live prototype provides structural evidence under coordinator-generated randomness. The fixed-shape Groth16 demo separately uses the judge's sampled-audit interface to verify one committed SGD step on demand.
+
+In one five-round FEMNIST run with five clients, the policy used reduced audits on 10 of 25 submissions. It performed 4,771 matrix rank checks, compared with 7,891 for full scans on the same traces, and verified 160 Tensor-SumCheck proofs, compared with 200 under the four-step budget. The run finished at 94.64\% accuracy. DW-SVD flagged the sleeper in its active round and flagged one honest client in rounds 1--4. These counts illustrate the audit workload and the limitations of using observed flags as trust evidence in a single run.
+
 \section{DW-SVD: Distribution-Whitened Spectral Scoring}
 \label{sec:dw_svd}
 
@@ -656,6 +667,16 @@ X.~Cao, M.~Fang, J.~Liu, and N.~Z. Gong,
 T.~Lengauer and R.~E. Tarjan,
 \newblock ``A fast algorithm for finding dominators in a flowgraph,''
 \newblock \emph{ACM Trans. Program. Lang. Syst.}, vol.~1, no.~1, pp. 121--141, 1979.
+
+\bibitem{zhang2025posp}
+Y.~Zhang, S.~Wang, S.~Tan, X.~Liu, C.~C. Moallemi, and R.~A. Popa,
+\newblock ``Proof of Sampling: A Nash Equilibrium-Based Verification Protocol for Decentralized Systems,''
+\newblock arXiv:2405.00295, version 3, 2025.
+
+\bibitem{zhao2019veriml}
+L.~Zhao \emph{et al.},
+\newblock ``VeriML: Enabling Integrity Assurances and Fair Payments for Machine Learning as a Service,''
+\newblock arXiv:1909.06961, 2019.
 
 \end{thebibliography}
 

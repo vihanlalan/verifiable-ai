@@ -42,6 +42,18 @@ class GradientStepInstance:
     weights_after: Weights  # the reference-computed (honest) result
 
 
+def demo_gradient_inputs(seed: int):
+    """Create a reproducible synthetic training step for the API demos."""
+    rng = np.random.default_rng(seed)
+    L1W = rng.uniform(-1.0, 1.0, size=(IN, HID))
+    L1B = rng.uniform(-0.5, 0.5, size=(HID,))
+    L2W = rng.uniform(-1.0, 1.0, size=(HID, OUT))
+    L2B = rng.uniform(-0.5, 0.5, size=(OUT,))
+    x_batch = rng.uniform(-1.0, 1.0, size=(BATCH, IN))
+    y_batch = rng.uniform(-1.0, 1.0, size=(BATCH, OUT))
+    return L1W, L1B, L2W, L2B, x_batch, y_batch, 0.05
+
+
 def _quantize_matrix(m: np.ndarray) -> List[List[int]]:
     return [[to_field(v) for v in row] for row in np.asarray(m, dtype=np.float64)]
 

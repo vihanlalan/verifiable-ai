@@ -151,6 +151,39 @@ function Spotlight({ stage }) {
   )
 }
 
+function SamplingAudit({ audit }) {
+  const clients = Object.entries(audit.clients)
+  const rankChecks = clients.reduce((total, [, c]) => total + c.rank_matrices_checked, 0)
+  const fullRankChecks = clients.reduce((total, [, c]) => total + c.full_rank_matrices, 0)
+
+  return (
+    <div className="mt-3 space-y-2 border-t border-slate-800 pt-3 text-xs">
+      <div className="font-semibold text-slate-200">Proof of Sampling</div>
+      <div className="text-slate-400">{rankChecks} matrix rank checks{fullRankChecks > 0 && ` / ${fullRankChecks} for a full scan`}</div>
+      {clients.map(([id, c]) => (
+        <div key={id} className="space-y-0.5">
+          <div className="flex flex-wrap justify-between gap-x-2">
+            <span className="text-slate-300">Hospital {id}</span>
+            <span className={c.eligible_for_reduced_audit ? 'text-emerald-400' : 'text-slate-400'}>
+              {c.status === 'rejected' ? 'Proof rejected' : c.status === 'spectral_flag' ? 'Spectral flag'
+                : c.status === 'limited_evidence' ? 'Limited evidence' : c.eligible_for_reduced_audit ? 'Eligible for reduced audit'
+                  : `${c.clean_rounds}/${audit.clean_rounds_required} clean rounds`}
+            </span>
+          </div>
+          <div className="text-slate-500">
+            {c.status === 'rejected' ? c.reason.toLowerCase().replaceAll('_', ' ') : (
+              <>
+                {c.audit_mode === 'sampled' ? 'Sampled rank checks' : c.audit_mode === 'random_full' ? 'Random full rank audit' : 'Full rank audit'}
+                {' · '}{c.proofs_verified} proofs verified across {c.challenged_steps.length} challenged steps
+              </>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** One round of the 5-hospital run: who was kept, who was dropped. */
 function RoundCard({ r, active }) {
   const scores = Object.entries(r.tier2_scores_by_client || {}).map(([id, s]) => ({ id: Number(id), s }))
@@ -205,6 +238,7 @@ function RoundCard({ r, active }) {
       {r.tier2_threshold != null && (
         <div className="text-[11px] text-slate-500 mt-2">White line = cut-off ({r.tier2_threshold.toFixed(2)}). Bars use a log scale.</div>
       )}
+      {r.proof_of_sampling && <SamplingAudit audit={r.proof_of_sampling} />}
     </div>
   )
 }
@@ -261,6 +295,7 @@ function RecordedRun({ telemetry }) {
 
 function LiveRun() {
   const [status, setStatus] = useState('idle')
+  const [sampling, setSampling] = useState(false)
   const [rows, setRows] = useState([])
   const [error, setError] = useState(null)
   const poll = useRef(null)
@@ -271,7 +306,7 @@ function LiveRun() {
     setRows([])
     setError(null)
     try {
-      const { job_id } = await api.pipelineRun({})
+      const { job_id } = await api.pipelineRun({ proof_of_sampling: sampling })
       poll.current = setInterval(async () => {
         try {
           const j = await api.pipelineJob(job_id)
@@ -299,7 +334,7 @@ function LiveRun() {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Button variant="ghost" onClick={start} disabled={status === 'running'}>
           {status === 'running' ? <Spinner /> : '⚡ Run it live now'}
         </Button>
@@ -308,6 +343,16 @@ function LiveRun() {
           recording.
         </span>
       </div>
+      <label className="flex w-fit items-center gap-2 text-sm text-slate-300">
+        <input type="checkbox" checked={sampling} disabled={status === 'running'} onChange={(e) => setSampling(e.target.checked)} />
+        Use Proof of Sampling
+      </label>
+      {sampling && (
+        <p className="text-xs text-slate-400">
+          After two clean rounds, a hospital can receive fewer rank checks and proof requests. Every update is replayed,
+          and random full rank audits continue. A clean history measures observed checks and can miss poisoning.
+        </p>
+      )}
       {status === 'running' && lastMsg && <div className="text-sm text-slate-400">{lastMsg}…</div>}
       {rounds.length > 0 && (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">

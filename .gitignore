@@ -51,6 +51,7 @@ node_modules/
 
 # Website/live-run outputs (the recorded run in checkpoints/full_pipeline/ IS tracked)
 /checkpoints/api_pipeline_live/
+/checkpoints/sampling_pipeline/
 /checkpoints/api_fl_playground/
 frontend/dist/
 build/

@@ -118,6 +118,7 @@ class MaliciousClient(FederatedClient):
         attack_name: str = "label_flip",
         enable_zkp: bool = True,
         forge_consistent_trace: bool = True,
+        defer_step_proofs: bool = False,
     ):
         """
         Args:
@@ -150,7 +151,7 @@ class MaliciousClient(FederatedClient):
                            False submits the real trace, which Tier 1's
                            replay check rejects.
         """
-        super().__init__(client_id, dataloader, fed_model, enable_zkp=False)
+        super().__init__(client_id, dataloader, fed_model, enable_zkp, defer_step_proofs)
         self.flip_fn      = flip_fn or pairwise_flip
         self.scale_factor = scale_factor
         self.boost_factor = boost_factor
@@ -158,7 +159,6 @@ class MaliciousClient(FederatedClient):
         self.source_label = int(source_label)
         self.target_label = int(target_label)
         self.attack_name  = attack_name
-        self.enable_zkp   = enable_zkp
         self.forge_consistent_trace = forge_consistent_trace
 
         # Build a poisoned dataloader by wrapping the underlying dataset
@@ -296,7 +296,7 @@ class MaliciousClient(FederatedClient):
                     scale       = self.scale_factor,
                 )
             t_proof = time.time()
-            result["zk_proof"] = recorder.finalize(batch_bound=batch_bound, grads=grads)
+            result["zk_proof"] = self._submit_trace(recorder, batch_bound, grads=grads)
             result["proof_time_s"] = round(time.time() - t_proof, 3)
 
         return result

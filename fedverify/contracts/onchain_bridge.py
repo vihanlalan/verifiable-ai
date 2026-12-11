@@ -102,11 +102,11 @@ class OnChainBridge:
     # Deployment
     # ------------------------------------------------------------------
 
-    def deploy(self, deployer: str = None):
+    def deploy(self, deployer: str = None, *, verifier_source: Path = VERIFIER_SOL):
         deployer = deployer or self.accounts[0]
 
         judge_artifact = _compile(JUDGE_SOL)["FedVerifyJudge"]
-        verifier_artifact = _compile(VERIFIER_SOL)["Groth16Verifier"]
+        verifier_artifact = _compile(verifier_source)["Groth16Verifier"]
 
         # Verifier must be deployed first: FedVerifyJudge's constructor
         # takes its address so submitUpdateWithSnarkProof can call it.

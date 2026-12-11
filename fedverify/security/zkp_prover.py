@@ -220,6 +220,7 @@ class ZKVerificationFilter:
         tier2_verify_fn=None,
         verbose: bool = True,
         max_batch_size: Optional[int] = None,
+        sampling=None,
     ):
         """
         max_batch_size: the SERVER's configured local batch size -- the
@@ -231,6 +232,7 @@ class ZKVerificationFilter:
         from fedverify.core.server import weighted_fedavg
         self.base_fn = base_aggregation_fn or weighted_fedavg
         self.max_batch_size = max_batch_size
+        self.sampling = sampling
         # client_id -> step_trace.TraceReport.to_dict() for the last round
         self.last_trace_reports: Dict[int, Dict] = {}
         self.verifier = SumCheckVerifier()
@@ -253,9 +255,23 @@ class ZKVerificationFilter:
         rejected_ids = []
         initial_weights = global_model.get_weights()
         self.last_trace_reports = {}
+        if self.sampling is not None:
+            self.sampling.start_round(self.round_num, updates)
 
         for update in updates:
             proof = update.get("zk_proof")
+
+            if self.sampling is not None:
+                report = self.sampling.audit(update, global_model, initial_weights, self.max_batch_size)
+                self.last_trace_reports[update["client_id"]] = report.to_dict()
+                if report.ok:
+                    verified_updates.append(update)
+                    self.tier1_verified_count += 1
+                else:
+                    rejected_ids.append((update["client_id"], report.reason))
+                    self.rejected_count += 1
+                    self.total_rejected += 1
+                continue
 
             if proof is None:
                 rejected_ids.append((update["client_id"], "NO_PROOF"))
@@ -303,6 +319,14 @@ class ZKVerificationFilter:
 
         if self.verbose:
             self._print_log(updates, verified_updates, rejected_ids)
+
+        if self.sampling is not None:
+            if not verified_updates:
+                self.sampling.finish_round(self.last_trace_reports, [])
+                return initial_weights
+            result = self.base_fn(verified_updates, global_model)
+            self.sampling.finish_round(self.last_trace_reports, getattr(self.base_fn, "last_flagged_ids", []))
+            return result
 
         if len(verified_updates) == 0:
             if self.verbose:

@@ -107,6 +107,16 @@ class SnarkProver:
         self.witness_gen_js = Path(witness_gen_js)
         self.zkey_path = Path(zkey_path)
 
+    def export_solidity_verifier(self, output_path: Path):
+        """Export the verifier corresponding to this prover's local setup."""
+        result = subprocess.run(
+            ["node", str(_SNARKJS_CLI), "zkey", "export", "solidityverifier",
+             str(self.zkey_path), str(output_path)],
+            capture_output=True, text=True, cwd=str(_PROJECT_ROOT),
+        )
+        if result.returncode != 0 or not output_path.is_file():
+            raise ProvingError(f"Solidity verifier export failed:\n{result.stderr}")
+
     def generate_proof(self, input_json: dict) -> SnarkProof:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
@@ -154,7 +164,6 @@ class SnarkVerifier:
 
     def __init__(self, vkey_path: Path = DEFAULT_VKEY):
         self.vkey_path = Path(vkey_path)
-        self._vkey = json.loads(self.vkey_path.read_text())
 
     def verify(self, proof: SnarkProof) -> bool:
         with tempfile.TemporaryDirectory() as tmp:

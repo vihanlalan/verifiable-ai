@@ -4,12 +4,18 @@ chain -- real transactions, real gas accounting, not a mock.
 """
 
 import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from fedverify.contracts.onchain_bridge import OnChainBridge
 from fedverify.security.groth16_calldata import proof_to_calldata
+from fedverify.security.snark_prover import SnarkProver
+from fedverify.security.witness_builder import build_instance, demo_gradient_inputs
 
 from backend.state import state
 
@@ -22,10 +28,19 @@ def _bridge() -> OnChainBridge:
     return state["bridge"]
 
 
+def _deploy_local_demo(bridge: OnChainBridge, prover: SnarkProver | None = None):
+    if prover is None or not prover.zkey_path.is_file():
+        return bridge.deploy()
+    with TemporaryDirectory() as directory:
+        verifier = Path(directory) / "Groth16Verifier.sol"
+        prover.export_solidity_verifier(verifier)
+        return bridge.deploy(verifier_source=verifier)
+
+
 @router.post("/deploy")
 def deploy():
     bridge = OnChainBridge()
-    judge_addr, verifier_addr = bridge.deploy()
+    judge_addr, verifier_addr = _deploy_local_demo(bridge, SnarkProver())
     state["bridge"] = bridge
     state["judge_address"] = judge_addr
     state["verifier_address"] = verifier_addr
@@ -125,6 +140,53 @@ def submit_update_with_proof(req: SubmitWithProofRequest):
         }
     except Exception as exc:  # noqa: BLE001 -- expected revert path for tampered proofs
         return {"client": client, "reverted": True, "error": str(exc)[:300]}
+
+
+class SampledGroth16Request(BaseModel):
+    probability_bps: Literal[0, 2000, 10000] = 2000
+
+
+@router.post("/sampled-groth16")
+def sampled_groth16(req: SampledGroth16Request):
+    """Run one fixed-size GradientStep audit on an isolated local test chain."""
+    prover = SnarkProver()
+    if req.probability_bps and not all(
+        path.is_file() for path in (prover.wasm_path, prover.witness_gen_js, prover.zkey_path)
+    ):
+        raise HTTPException(503, "Build the GradientStep wasm and zkey using fedverify/security/circuits/README.md.")
+
+    bridge = OnChainBridge()
+    _deploy_local_demo(bridge, prover if req.probability_bps else None)
+
+    instance = build_instance(*demo_gradient_inputs(seed=1))
+    statement = [int(instance.input_json[key]) for key in ("batchRoot", "w0Commit", "w1Commit", "lr")]
+    aggregator, client = bridge.accounts[:2]
+    bridge.register_client(client, stake_wei=bridge.minimum_stake_wei)
+    bridge.set_audit_params(aggregator, req.probability_bps, window_blocks=20)
+    round_num = bridge.current_round()
+    commit = bridge.submit_update_sampled(client, statement, 0, instance.w1_commit.to_bytes(32, "big"))
+    bridge.mine_blocks()
+    draw = bridge.draw_audit(aggregator, round_num, client)
+
+    proof_time_s = None
+    response_gas = None
+    if draw["selected"]:
+        started = perf_counter()
+        proof = prover.generate_proof(instance.input_json)
+        proof_time_s = perf_counter() - started
+        p_a, p_b, p_c, _ = proof_to_calldata(proof)
+        response = bridge.respond_to_audit(client, round_num, p_a, p_b, p_c)
+        response_gas = response.gasUsed
+
+    return {
+        "audit_probability_bps": req.probability_bps,
+        "outcome": "proof_verified" if draw["selected"] else "not_selected",
+        "proof_time_s": proof_time_s,
+        "commit_gas": commit.gasUsed,
+        "draw_gas": draw["gas_used"],
+        "response_gas": response_gas,
+        "commitment": bridge.get_sampled_commitment(round_num, client),
+    }
 
 
 class CommitModelRequest(BaseModel):
