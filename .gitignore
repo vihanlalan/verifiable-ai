@@ -53,6 +53,8 @@ node_modules/
 /checkpoints/api_pipeline_live/
 /checkpoints/api_fl_playground/
 frontend/dist/
+technical-website/dist/
+non-technical-website/dist/
 build/
 
 # local archive of superseded drafts (not published)

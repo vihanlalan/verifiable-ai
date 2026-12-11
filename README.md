@@ -82,16 +82,25 @@ All five commits form an intact BMLP hash chain; the traceability audit verifies
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1        # Windows  (Linux/macOS: source .venv/bin/activate)
 pip install -r requirements.txt
-cd frontend && npm install && cd ..
+cd technical-website && npm install && cd ..
+cd non-technical-website && npm install && cd ..
 ```
 
 The Groth16 path needs Node.js plus the circom/snarkjs build described in [`fedverify/security/circuits/README.md`](fedverify/security/circuits/README.md).
 
-### Interactive website (5-step guided demo)
+### Interactive websites
+
+1. **Technical website** (`technical-website/`, full multi-page architecture + live backend labs):
 
 ```bash
 python -m uvicorn backend.main:app --port 8000     # terminal 1
-cd frontend && npm run dev                          # terminal 2 → http://localhost:5173
+cd technical-website && npm run dev                # terminal 2 → http://localhost:5173
+```
+
+2. **Non-technical website** (`non-technical-website/`, simplified hospital AI problem & interactive 4-layer dashboard):
+
+```bash
+cd non-technical-website && npm run dev            # → http://localhost:5174
 ```
 
 | Screen | What it shows live |
@@ -123,8 +132,9 @@ make results                                               # regenerate figures 
 ## Repository structure
 
 ```
-backend/                  FastAPI service the website calls (routers: snark, fl, chain, pipeline, results, audit)
-frontend/                 React + Vite website (src/pages: the 5 story screens + Benchmarks)
+backend/                  FastAPI service the technical website calls (routers: snark, fl, chain, pipeline, results, audit)
+technical-website/        Full React + Vite multi-page website (Home, Problem, Solutions, Demos, Architecture, Benchmarks)
+non-technical-website/    Simplified hospital-focused React + Vite interactive dashboard (zero technical jargon)
 fedverify/
   core/                   FL engine: server, client, partitioner, attackers, adaptive_attackers
   security/               tensor_sumcheck.py (Tier 1), snark_prover.py + circuits/ (Groth16),

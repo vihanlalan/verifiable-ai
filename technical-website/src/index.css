@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --fv-forest: #244C3B;
+  --fv-forest-dark: #1B3A2D;
+  --fv-sand: #E9DFC9;
+  --fv-sand-soft: #EFE8D6;
+  --fv-terracotta: #BD684B;
+  --fv-terracotta-dark: #9E5238;
+  --fv-brass: #B69A59;
+  --fv-ivory: #F7F4EC;
+  --fv-charcoal: #292F2A;
+  --fv-muted: #5A625B;
+  --fv-border: #D9D0BA;
+  --fv-border-strong: #C2B69A;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  margin: 0;
+  min-height: 100vh;
+  width: 100%;
+}
+
+body {
+  background-color: var(--fv-ivory);
+  color: var(--fv-charcoal);
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Custom hairline scrollbars suited to Ivory / Charcoal */
+::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--fv-ivory);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--fv-border-strong);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fv-muted);
+}
+
+/* Range slider styled in Forest Green */
+input[type="range"] {
+  accent-color: var(--fv-forest);
+}
+
+input[type="checkbox"] {
+  accent-color: var(--fv-forest);
+}
+
+/* Respect user motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

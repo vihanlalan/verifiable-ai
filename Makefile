@@ -3,7 +3,8 @@
 install:
 	pip install -r requirements.txt
 	npm install                    # circom/snarkjs/solc tooling (root package.json)
-	cd frontend && npm install     # website
+	cd technical-website && npm install     # technical website
+	cd non-technical-website && npm install # non-technical website
 
 test:
 	python scripts/mutation_test_judge.py
@@ -18,7 +19,8 @@ results:
 	python scripts/generate_results_md.py
 
 web:
-	@echo "Run in two terminals:  python -m uvicorn backend.main:app --port 8000   and   cd frontend && npm run dev"
+	@echo "Technical website:      python -m uvicorn backend.main:app --port 8000   and   cd technical-website && npm run dev"
+	@echo "Non-technical website:  cd non-technical-website && npm run dev"
 
 pipeline:
 	python -m fedverify.experiments.run_full_pipeline

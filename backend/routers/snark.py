@@ -7,12 +7,15 @@ exercises, just wrapped for the browser.
 import time
 
 import numpy as np
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from fedverify.security.circuit_params import BATCH, HID, IN, OUT
 from fedverify.security.gradient_step_ref import Weights
 from fedverify.security.snark_prover import (
+    DEFAULT_VKEY,
+    DEFAULT_WASM,
+    DEFAULT_ZKEY,
     SnarkProver,
     SnarkVerifier,
     WitnessGenerationError,
@@ -23,9 +26,28 @@ from backend.state import state
 
 router = APIRouter(prefix="/api/snark", tags=["snark"])
 
-_prover = SnarkProver()
-_verifier = SnarkVerifier()
+_prover = None
+_verifier = None
 _last_proof = {"proof": None, "public_signals": None}
+
+
+def _get_snark_toolchain():
+    global _prover, _verifier
+    missing = [p for p in (DEFAULT_WASM, DEFAULT_ZKEY, DEFAULT_VKEY) if not p.exists()]
+    if missing:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Groth16 circuit artifacts are not built yet "
+                f"(missing: {', '.join(str(p) for p in missing)}). "
+                "See fedverify/security/circuits/README.md for the one-time circom/snarkjs setup."
+            ),
+        )
+    if _prover is None:
+        _prover = SnarkProver()
+    if _verifier is None:
+        _verifier = SnarkVerifier()
+    return _prover, _verifier
 
 
 def _random_instance(seed: int):
@@ -77,9 +99,11 @@ def prove(req: ProveRequest):
     instance = build_instance(L1W, L1B, L2W, L2B, x, y, lr, forged_weights_after=forged)
     witness_time = time.time() - t0
 
+    prover, verifier = _get_snark_toolchain()
+
     try:
         t0 = time.time()
-        proof = _prover.generate_proof(instance.input_json)
+        proof = prover.generate_proof(instance.input_json)
         proof_time = time.time() - t0
     except WitnessGenerationError as exc:
         return ProveResponse(
@@ -96,7 +120,7 @@ def prove(req: ProveRequest):
         )
 
     t0 = time.time()
-    ok = _verifier.verify(proof)
+    ok = verifier.verify(proof)
     verify_time = time.time() - t0
 
     _last_proof["proof"] = proof.proof
@@ -241,10 +265,11 @@ def _run_deep_check(scenario: str, seed: int):
             L2B=[int(v * 50) for v in honest.L2B],
         )
 
+    prover, verifier = _get_snark_toolchain()
     instance = build_instance(L1W, L1B, L2W, L2B, x, y, lr, forged_weights_after=forged)
     t0 = time.perf_counter()
     try:
-        proof = _prover.generate_proof(instance.input_json)
+        proof = prover.generate_proof(instance.input_json)
     except WitnessGenerationError:
         return {
             "accepted": False,
@@ -260,7 +285,7 @@ def _run_deep_check(scenario: str, seed: int):
         }
     prove_s = time.perf_counter() - t0
     t0 = time.perf_counter()
-    ok = _verifier.verify(proof)
+    ok = verifier.verify(proof)
     verify_s = time.perf_counter() - t0
 
     state["last_snark_proof"] = proof
