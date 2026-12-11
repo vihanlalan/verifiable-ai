@@ -350,7 +350,8 @@ contract FedVerifyJudge {
     //      exist when the client committed, so it cannot pick a statement
     //      knowing whether it will be checked. Selected w.p.
     //      auditProbabilityBps / 10000.
-    //   3. respondToAudit()       -- the audited client posts (pA,pB,pC);
+    //   3. respondToAudit()       -- the audited client posts (pA,pB,pC) plus the 4
+    //      signals, which must hash to the committed statementHash;
     //      the contract verifies it on-chain against the STORED statement.
     //   4. slashUnansweredAudit() -- anyone, after the deadline: an audit
     //      that was not answered with a valid proof forfeits the stake.
@@ -358,6 +359,13 @@ contract FedVerifyJudge {
     // A cheater who commits to a statement it cannot prove is caught with
     // probability p per round, so cheating is irrational whenever
     // p * stake > gain from one cheated round.
+    //
+    // Binding: a statement must start from roundModelCommit[round] (w0)
+    // and can be committed only once ever, so a cheater cannot recycle a
+    // statement it can already prove. The link from w1Commit to the
+    // weights actually sent for aggregation is NOT checked here (the chain
+    // never sees the weights): the aggregator must recompute the Poseidon
+    // commitment of the received weights and drop a mismatch off-chain.
     //
     // Randomness caveat: a block hash can be biased by the block's
     // producer (it may withhold a block). Production deployments should
@@ -369,22 +377,37 @@ contract FedVerifyJudge {
     /// @notice Blocks an audited client has to post its proof
     uint256 public auditWindowBlocks;
 
+    /// @dev Two storage slots: the statement is kept as its hash (the
+    ///      client re-sends the 4 signals with its proof), and the block
+    ///      numbers and flags are packed together.
     struct SampledCommitment {
-        uint256[4] pubSignals;    // [batchRoot, w0Commit, w1Commit, lr]
-        uint256    submitBlock;
-        bool       drawn;
-        bool       selected;
-        bool       resolved;      // not selected, proof posted, or slashed
-        uint256    deadlineBlock;
+        bytes32 statementHash;    // keccak([batchRoot, w0Commit, w1Commit, lr])
+        uint64  submitBlock;
+        uint64  deadlineBlock;
+        bool    drawn;
+        bool    selected;
+        bool    resolved;         // not selected, proof posted, or slashed
     }
 
     /// @dev round -> client -> commitment (read via getSampledCommitment)
     mapping(uint256 => mapping(address => SampledCommitment)) internal sampled;
 
+    /// @notice Poseidon commitment (w0Commit) to the global model every
+    ///         sampled statement of a round must start from. Set by the
+    ///         aggregator; zero means sampled submissions are closed.
+    mapping(uint256 => uint256) public roundModelCommit;
+
+    /// @notice keccak(pubSignals) of every statement ever committed. A
+    ///         statement can be used once: otherwise a cheater could
+    ///         re-commit a statement it (or anyone) already proved and
+    ///         always survive the audit.
+    mapping(bytes32 => bool) public usedStatements;
+
     event SampledUpdateCommitted(address indexed client, uint256 indexed round, uint256 randomnessBlock);
     event AuditDrawn(address indexed client, uint256 indexed round, bool selected, bytes32 seed);
     event AuditPassed(address indexed client, uint256 indexed round);
     event AuditParamsUpdated(uint256 probabilityBps, uint256 windowBlocks);
+    event RoundModelCommitSet(uint256 indexed round, uint256 w0Commit);
 
     /**
      * @notice Commit to an update's Groth16 public statement without a proof
@@ -400,16 +423,27 @@ contract FedVerifyJudge {
     ) external onlyRegistered {
         SampledCommitment storage c = sampled[currentRound][msg.sender];
         require(c.submitBlock == 0, "FedVerify: already committed this round");
+        require(
+            submissions[currentRound][msg.sender].client == address(0),
+            "FedVerify: already submitted this round"
+        );
 
-        c.pubSignals  = pubSignals;
-        c.submitBlock = block.number;
+        uint256 w0 = roundModelCommit[currentRound];
+        require(w0 != 0, "FedVerify: round model commit not set");
+        require(pubSignals[1] == w0, "FedVerify: statement not from current model");
 
-        bytes32 proofHash = keccak256(abi.encodePacked(pubSignals));
+        bytes32 statementHash = keccak256(abi.encodePacked(pubSignals));
+        require(!usedStatements[statementHash], "FedVerify: statement already used");
+        usedStatements[statementHash] = true;
+
+        c.statementHash = statementHash;
+        c.submitBlock   = uint64(block.number);
+
         bool accepted = spectralScore <= spectralThreshold;
 
         submissions[currentRound][msg.sender] = UpdateSubmission({
             client:        msg.sender,
-            proofHash:     proofHash,
+            proofHash:     statementHash,
             spectralScore: spectralScore,
             weightHash:    weightHash,
             accepted:      accepted,
@@ -423,7 +457,7 @@ contract FedVerifyJudge {
             emit ProofRejected(msg.sender, currentRound, "spectral_threshold_exceeded");
         }
 
-        emit UpdateSubmitted(msg.sender, currentRound, proofHash, spectralScore, accepted);
+        emit UpdateSubmitted(msg.sender, currentRound, statementHash, spectralScore, accepted);
         emit SampledUpdateCommitted(msg.sender, currentRound, block.number + 1);
     }
 
@@ -455,7 +489,7 @@ contract FedVerifyJudge {
         c.drawn    = true;
         c.selected = selected;
         if (selected) {
-            c.deadlineBlock = block.number + auditWindowBlocks;
+            c.deadlineBlock = uint64(block.number + auditWindowBlocks);
         } else {
             c.resolved = true;
         }
@@ -465,20 +499,24 @@ contract FedVerifyJudge {
     /**
      * @notice Answer an open audit with a real Groth16 proof of the
      *         statement committed in submitUpdateSampled()
+     * @param pubSignals The committed statement; must hash to the stored one
      */
     function respondToAudit(
         uint256 round,
         uint[2] calldata pA,
         uint[2][2] calldata pB,
-        uint[2] calldata pC
+        uint[2] calldata pC,
+        uint[4] calldata pubSignals
     ) external {
         SampledCommitment storage c = sampled[round][msg.sender];
         require(c.selected && !c.resolved, "FedVerify: no open audit");
         require(block.number <= c.deadlineBlock, "FedVerify: audit deadline passed");
-
-        uint[4] memory statement = c.pubSignals;
         require(
-            snarkVerifier.verifyProof(pA, pB, pC, statement),
+            keccak256(abi.encodePacked(pubSignals)) == c.statementHash,
+            "FedVerify: not the committed statement"
+        );
+        require(
+            snarkVerifier.verifyProof(pA, pB, pC, pubSignals),
             "FedVerify: invalid SNARK proof"
         );
 
@@ -508,12 +546,12 @@ contract FedVerifyJudge {
         }
     }
 
-    /// @notice Read a sampled commitment (struct getters omit arrays)
+    /// @notice Read a sampled commitment
     function getSampledCommitment(uint256 round, address client)
         external
         view
         returns (
-            uint256[4] memory pubSignals,
+            bytes32 statementHash,
             uint256 submitBlock,
             bool drawn,
             bool selected,
@@ -522,7 +560,7 @@ contract FedVerifyJudge {
         )
     {
         SampledCommitment storage c = sampled[round][client];
-        return (c.pubSignals, c.submitBlock, c.drawn, c.selected, c.resolved, c.deadlineBlock);
+        return (c.statementHash, c.submitBlock, c.drawn, c.selected, c.resolved, c.deadlineBlock);
     }
 
     /// @notice Tune the audit probability (basis points) and answer window
@@ -532,6 +570,14 @@ contract FedVerifyJudge {
         auditProbabilityBps = probabilityBps;
         auditWindowBlocks   = windowBlocks;
         emit AuditParamsUpdated(probabilityBps, windowBlocks);
+    }
+
+    /// @notice Publish the round's global-model commitment (the circuit's
+    ///         w0Commit for the model clients start this round from)
+    function setRoundModelCommit(uint256 w0Commit) external onlyAggregator {
+        require(w0Commit != 0, "FedVerify: empty model commit");
+        roundModelCommit[currentRound] = w0Commit;
+        emit RoundModelCommitSet(currentRound, w0Commit);
     }
 
     // ──────────────────────────────────────────────

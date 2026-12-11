@@ -76,6 +76,83 @@ TARGETS = [
         "needle": ONLY_AGGREGATOR_REQUIRE,
         "replacement": "// MUTATION: onlyAggregator require() silently dropped",
     },
+    # --- Proof of sampling. These functions have several require()s each,
+    # so gate_text names the specific one: audit_gate checks the FIRST
+    # require() whose text contains gate_text, and a generic "require("
+    # would keep matching a surviving sibling after the mutation.
+    {
+        "name": "respondToAudit (Groth16 verifyProof)",
+        "function_name": "respondToAudit",
+        "gate_text": "snarkVerifier.verifyProof",
+        "gate_scope_modifier": None,
+        "mutation_text": "c.resolved = true",
+        "needle": (
+            'require(\n'
+            '            snarkVerifier.verifyProof(pA, pB, pC, pubSignals),\n'
+            '            "FedVerify: invalid SNARK proof"\n'
+            '        );'
+        ),
+        "replacement": "// MUTATION: SNARK verification dropped",
+    },
+    {
+        "name": "respondToAudit (committed statement)",
+        "function_name": "respondToAudit",
+        "gate_text": "c.statementHash",
+        "gate_scope_modifier": None,
+        "mutation_text": "c.resolved = true",
+        "needle": (
+            'require(\n'
+            '            keccak256(abi.encodePacked(pubSignals)) == c.statementHash,\n'
+            '            "FedVerify: not the committed statement"\n'
+            '        );'
+        ),
+        "replacement": "// MUTATION: statement-hash check dropped",
+    },
+    {
+        "name": "submitUpdateSampled (statement replay)",
+        "function_name": "submitUpdateSampled",
+        "gate_text": "!usedStatements",
+        "gate_scope_modifier": None,
+        "mutation_text": "c.statementHash = statementHash",
+        "needle": 'require(!usedStatements[statementHash], "FedVerify: statement already used");',
+        "replacement": "// MUTATION: replay check dropped",
+    },
+    {
+        "name": "submitUpdateSampled (round model binding)",
+        "function_name": "submitUpdateSampled",
+        "gate_text": "pubSignals[1] == w0",
+        "gate_scope_modifier": None,
+        "mutation_text": "c.statementHash = statementHash",
+        "needle": 'require(pubSignals[1] == w0, "FedVerify: statement not from current model");',
+        "replacement": "// MUTATION: w0Commit binding dropped",
+    },
+    {
+        "name": "drawAudit (randomness block mined)",
+        "function_name": "drawAudit",
+        "gate_text": "block.number > randomnessBlock",
+        "gate_scope_modifier": None,
+        "mutation_text": "c.selected = selected",
+        "needle": 'require(block.number > randomnessBlock, "FedVerify: randomness block not mined yet");',
+        "replacement": "// MUTATION: randomness-block check dropped",
+    },
+    {
+        "name": "slashUnansweredAudit (deadline passed)",
+        "function_name": "slashUnansweredAudit",
+        "gate_text": "block.number > c.deadlineBlock",
+        "gate_scope_modifier": None,
+        "mutation_text": "info.isSlashed = true",
+        "needle": 'require(block.number > c.deadlineBlock, "FedVerify: audit deadline not reached");',
+        "replacement": "// MUTATION: deadline check dropped",
+    },
+    {
+        "name": "setRoundModelCommit (onlyAggregator modifier)",
+        "function_name": "setRoundModelCommit",
+        "gate_text": "require(msg.sender",
+        "gate_scope_modifier": "onlyAggregator",
+        "mutation_text": "roundModelCommit[currentRound] = w0Commit",
+        "needle": ONLY_AGGREGATOR_REQUIRE,
+        "replacement": "// MUTATION: onlyAggregator require() silently dropped",
+    },
 ]
 
 

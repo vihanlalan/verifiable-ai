@@ -254,6 +254,17 @@ class OnChainBridge:
             aggregator, "setAuditParams",
         )
 
+    def set_round_model_commit(self, aggregator: str, w0_commit: int):
+        """Publish the current round's w0Commit; sampled statements must
+        start from it."""
+        return self._transact(
+            self.judge.functions.setRoundModelCommit(int(w0_commit)),
+            aggregator, "setRoundModelCommit",
+        )
+
+    def client_stake(self, client: str) -> int:
+        return self.judge.functions.clients(client).call()[2]
+
     def submit_update_sampled(self, client: str, pub_signals: List[int],
                               spectral_score_scaled: int, weight_hash: bytes):
         """Commit to a Groth16 public statement without posting a proof."""
@@ -270,11 +281,13 @@ class OnChainBridge:
         return {"selected": bool(event["selected"]), "seed": "0x" + bytes(event["seed"]).hex(),
                 "gas_used": receipt.gasUsed}
 
-    def respond_to_audit(self, client: str, round_: int, pA, pB, pC):
-        """Returns the receipt, or raises if the contract reverts (wrong
-        proof for the committed statement, deadline passed, no audit)."""
+    def respond_to_audit(self, client: str, round_: int, pA, pB, pC, pub_signals: List[int]):
+        """Returns the receipt, or raises if the contract reverts (signals
+        not the committed statement, invalid proof, deadline passed, no
+        audit)."""
         return self._transact(
-            self.judge.functions.respondToAudit(round_, pA, pB, pC), client, "respondToAudit",
+            self.judge.functions.respondToAudit(round_, pA, pB, pC, [int(v) for v in pub_signals]),
+            client, "respondToAudit",
         )
 
     def slash_unanswered_audit(self, caller: str, round_: int, client: str):
@@ -283,10 +296,11 @@ class OnChainBridge:
         )
 
     def get_sampled_commitment(self, round_: int, client: str) -> Dict:
-        pub, submit_block, drawn, selected, resolved, deadline = (
+        statement_hash, submit_block, drawn, selected, resolved, deadline = (
             self.judge.functions.getSampledCommitment(round_, client).call()
         )
-        return {"pub_signals": [str(v) for v in pub], "submit_block": submit_block, "drawn": drawn,
+        return {"statement_hash": "0x" + bytes(statement_hash).hex(), "submit_block": submit_block,
+                "drawn": drawn,
                 "selected": selected, "resolved": resolved, "deadline_block": deadline}
 
     def get_model_history_length(self) -> int:
