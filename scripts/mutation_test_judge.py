@@ -153,6 +153,43 @@ TARGETS = [
         "needle": ONLY_AGGREGATOR_REQUIRE,
         "replacement": "// MUTATION: onlyAggregator require() silently dropped",
     },
+    # --- Bypass mutants: the gate stays in the source (so audit_gate still
+    # finds it) but becomes skippable. Deleting a gate is caught by text
+    # search alone; only these exercise the control-flow analysis, and a
+    # raise ("gate not found") counts as a FAILURE here.
+    {
+        "name": "submitUpdate (gate made conditional -- bypassable)",
+        "function_name": "submitUpdate",
+        "gate_text": "verifyProof(proofHash",
+        "gate_scope_modifier": None,
+        "mutation_text": "submissions[currentRound]",
+        "needle": SUBMIT_UPDATE_REQUIRE,
+        "replacement": (
+            'if (spectralScore != 7) {\n'
+            '            require(verifyProof(proofHash, merkleProof), "FedVerify: invalid ZK proof");\n'
+            '        }'
+        ),
+        "bypass": True,
+    },
+    {
+        "name": "respondToAudit (SNARK check made conditional -- bypassable)",
+        "function_name": "respondToAudit",
+        "gate_text": "snarkVerifier.verifyProof",
+        "gate_scope_modifier": None,
+        "mutation_text": "c.resolved = true",
+        "needle": (
+            'require(\n'
+            '            snarkVerifier.verifyProof(pA, pB, pC, pubSignals),\n'
+            '            "FedVerify: invalid SNARK proof"\n'
+            '        );'
+        ),
+        "replacement": (
+            'if (pA[0] != 7) {\n'
+            '            require(snarkVerifier.verifyProof(pA, pB, pC, pubSignals), "FedVerify: invalid SNARK proof");\n'
+            '        }'
+        ),
+        "bypass": True,
+    },
 ]
 
 
@@ -200,8 +237,12 @@ def run_target(target: dict, optimize: bool, via_ir: bool = False) -> bool:
             print(f"    all_dominate = {mutant_ok}")
             mutant_detected = not mutant_ok
         except ValueError as e:
-            print(f"    audit_gate raised (gate no longer found -- also a valid detection): {e}")
-            mutant_detected = True
+            if target.get("bypass"):
+                print(f"    audit_gate raised, but a bypass mutant keeps its gate -- not a detection: {e}")
+                mutant_detected = False
+            else:
+                print(f"    audit_gate raised (gate no longer found -- also a valid detection): {e}")
+                mutant_detected = True
 
     ok = True
     if honest_ok:

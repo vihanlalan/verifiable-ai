@@ -39,7 +39,7 @@ def make_update(model, client, invalid_step=None):
             "lr": LR, "num_samples": 8}
 
 
-@pytest.mark.parametrize("full_probability,mode,rank_checks,proofs", [(0, "sampled", 2, 2), (1, "random_full", 8, 4)])
+@pytest.mark.parametrize("full_probability,mode,rank_checks,proofs", [(0, "sampled", 8, 2), (1, "random_full", 8, 4)])
 def test_evidence_changes_work_after_two_clean_rounds(full_probability, mode, rank_checks, proofs):
     model, client, sampling, verifier = make_filter(full_probability)
     for count in range(1, 4):
@@ -82,16 +82,18 @@ def test_fault_rejects_update_preserves_model_and_resets_streak(fault, reason):
     assert sampling.last_round["clients"][0]["audit_mode"] == "full"
 
 
-def test_reduced_audit_detects_rank_violation_only_when_sampled(monkeypatch):
+def test_reduced_audit_still_rank_checks_unsampled_steps(monkeypatch):
     model, client, sampling, verifier = make_filter()
     for _ in range(2):
         verifier([make_update(model, client)], model)
     monkeypatch.setattr("fedverify.security.proof_of_sampling.sample_steps", lambda *_: [0, 1])
 
+    # The violation sits outside the two proof steps; the rank scan covers
+    # every step regardless, so a reduced audit still rejects it.
     verifier([make_update(model, client, invalid_step=7)], model)
-    assert sampling.last_round["clients"][0]["status"] == "verified"
-    verifier([make_update(model, client, invalid_step=1)], model)
-    assert sampling.last_round["clients"][0]["reason"] == "STEP_RANK_EXCEEDS_BATCH"
+    row = sampling.last_round["clients"][0]
+    assert row["audit_mode"] == "sampled"
+    assert row["reason"] == "STEP_RANK_EXCEEDS_BATCH"
 
 
 def test_spectral_flag_removes_reduced_audit_eligibility():

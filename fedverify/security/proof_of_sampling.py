@@ -115,7 +115,7 @@ class ProofOfSampling:
             submitted = replace(trace, sampled_steps=list(steps), proofs=proofs)
             report = verify_step_trace(
                 submitted, initial_weights, weights, max_batch_size=max_batch_size,
-                expected_lr=self.expected_lr, challenge_steps=steps, sample_rank_only=reduced,
+                expected_lr=self.expected_lr, challenge_steps=steps,
             )
             client_row["full_rank_matrices"] = sum(
                 1 for step in trace.grads for name in expected_params

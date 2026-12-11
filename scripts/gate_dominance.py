@@ -157,11 +157,27 @@ def compute_dominators(blocks: dict[int, Block], entry_pc: int) -> dict[int, set
             if s in preds:
                 preds[s].add(pc)
 
+    # Blocks the resolved CFG cannot reach from the entry (typically code
+    # after an internal call, whose return is a dynamic JUMP this resolver
+    # cannot follow) would otherwise keep the initial "every block dominates
+    # me" set, so ANY gate -- even one placed after the write -- would be
+    # reported as dominating them. Nothing is proven about such a block:
+    # it is dominated by nothing (fail closed).
+    reachable = {entry_pc}
+    stack = [entry_pc]
+    while stack:
+        for s in blocks[stack.pop()].succs:
+            if s in blocks and s not in reachable:
+                reachable.add(s)
+                stack.append(s)
+    for pc in all_pcs - reachable:
+        dom[pc] = set()
+
     changed = True
     while changed:
         changed = False
         for pc in all_pcs:
-            if pc == entry_pc:
+            if pc == entry_pc or pc not in reachable:
                 continue
             p = preds[pc]
             if not p:

@@ -12,13 +12,23 @@
 
 | Round | Accuracy | Tier 1: attacker rejected? | Tier-2 threshold | Excluded by Tier 2 | BMLP commit (prefix) |
 |---|---|---|---|---|---|
-| 1 | 89.64% | no | 21.94 | client 0 (honest) | `a0e4e7a12f9939dc…` |
-| 2 | 92.38% | no | 214.24 | client 0 (honest) | `8bff45551c03e5ee…` |
-| 3 | 93.46% | no | 28.30 | client 0 (honest) | `efda228438db4722…` |
-| 4 | 94.44% | no | 2.01 | client 0 (honest) | `8303f2161576538c…` |
-| 5 | 94.94% | no | 5.68 | client 4 (attacker) | `162d523adf0744ad…` |
+| 1 | 90.34% | no | 5.41 | client 0 (honest) | `a15770cfefdd9d3a…` |
+| 2 | 92.90% | no | 8.24 | client 0 (honest) | `7ac4c5988d94b83d…` |
+| 3 | 93.82% | no | 16.20 | client 0 (honest) | `091760450c99c9cf…` |
+| 4 | 94.58% | no | 24.52 | client 0 (honest) | `351f92a01abc64d5…` |
+| 5 | 94.84% | no | 10.58 | client 4 (attacker) | `7d378ccd9f4d0e28…` |
 
-**Round 5:** client 4 scored 42.15 against a threshold of 5.68 and was excluded. **In rounds 1, 2, 3, 4, an honest client was excluded instead** (a false positive on a heterogeneous honest client). Tier 1 accepted the attacker's proof in every round: the rank bound does not bind at this layer width, and Tensor-SumCheck checks computational consistency, not data honesty.
+**Round 5:** client 4 scored 42.14 against a threshold of 10.58 and was excluded. **In rounds 1, 2, 3, 4, an honest client was excluded instead** (a false positive on a heterogeneous honest client). Tier 1 accepted the attacker's update in every round. Tier 1 checks every mini-batch step's gradient against the batch-size rank bound and replays the optimizer to the submitted weights; the attacker submits a trace re-derived for its poisoned weights whose every step stays within that bound, which is structurally valid training. Tier 1 checks computational consistency, not data honesty: catching the poisoned objective is Tier 2's job.
+
+Round 5 Tier 1 per client (steps, max rank per layer / ceiling, replay error):
+
+| Client | Steps | Max rank (net.1 / net.5 / net.9) | Replay error | Proofs | Accepted |
+|---|---|---|---|---|---|
+| 0 | 102 | 63/128 / 63/128 / 9/10 | 8.9e-07 | 8 | yes |
+| 1 | 106 | 63/128 / 63/128 / 9/10 | 9.1e-07 | 8 | yes |
+| 2 | 104 | 63/128 / 63/128 / 9/10 | 9.8e-07 | 8 | yes |
+| 3 | 108 | 63/128 / 63/128 / 9/10 | 8.7e-07 | 8 | yes |
+| 4 (attacker) | 107 | 63/128 / 63/128 / 10/10 | 1.8e-07 | 8 | yes |
 
 ![Spectral scores](figures/fig6_spectral_scores.png)
 
@@ -26,22 +36,22 @@
 
 | Client | Score | Threshold | Decision |
 |---|---|---|---|
-| 0 | 1.28 | 5.68 | aggregated |
-| 1 | 3.45 | 5.68 | aggregated |
-| 2 | 1.46 | 5.68 | aggregated |
-| 3 | 1.71 | 5.68 | aggregated |
-| 4 (attacker) | 42.15 | 5.68 | **excluded** |
+| 0 | 0.10 | 10.58 | aggregated |
+| 1 | 2.36 | 10.58 | aggregated |
+| 2 | 5.66 | 10.58 | aggregated |
+| 3 | 1.55 | 10.58 | aggregated |
+| 4 (attacker) | 42.14 | 10.58 | **excluded** |
 
 ## 2. BMLP lineage
 
 ![BMLP lineage](figures/fig4_bmlp_lineage.png)
 
 ```
-Round 1 → commit a0e4e7a12f9939dc…  (Merkle root b14ef065d44079be…, prev aeebad4a…)
-Round 2 → commit 8bff45551c03e5ee…  (Merkle root 9bf2bbc0c7414ae8…, prev a0e4e7a1…)
-Round 3 → commit efda228438db4722…  (Merkle root d70d759f54acf79d…, prev 8bff4555…)
-Round 4 → commit 8303f2161576538c…  (Merkle root 9fa3ad4206f8465d…, prev efda2284…)
-Round 5 → commit 162d523adf0744ad…  (Merkle root 2de2246945ea5fa7…, prev 8303f216…)
+Round 1 → commit a15770cfefdd9d3a…  (Merkle root c99fc2e8d41c1a52…, prev aeebad4a…)
+Round 2 → commit 7ac4c5988d94b83d…  (Merkle root 7e742a906f075b52…, prev a15770cf…)
+Round 3 → commit 091760450c99c9cf…  (Merkle root bf105b26ff4d0fc7…, prev 7ac4c598…)
+Round 4 → commit 351f92a01abc64d5…  (Merkle root 947f6714953a3c3c…, prev 09176045…)
+Round 5 → commit 7d378ccd9f4d0e28…  (Merkle root 40e9576ece244f0f…, prev 351f92a0…)
 ```
 
 Chain integrity (each `previous_commit_hash` equals the prior `commit_hash`): **intact**, 5 commits.
@@ -50,9 +60,10 @@ Chain integrity (each `previous_commit_hash` equals the prior `commit_hash`): **
 
 | Construct | Status | Count |
 |---|---|---|
-| `require` | VERIFIED | 15 |
-| `state_mutation` | VERIFIED | 36 |
-| **Total** | | **51/51 verified** |
+| `external_effect` | VERIFIED | 2 |
+| `require` | VERIFIED | 36 |
+| `state_mutation` | VERIFIED | 56 |
+| **Total** | | **94/94 verified** |
 
 ## 4. Tier 1: Tensor-SumCheck vs Groth16
 

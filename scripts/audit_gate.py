@@ -58,7 +58,7 @@ from traceability import (  # noqa: E402
     decode_srcmap, build_pc_index, source_range_to_pc_set,
     find_function_nodes, parse_src, walk_ast,
 )
-from gate_dominance import disassemble, check_gate_dominance  # noqa: E402
+from gate_dominance import disassemble  # noqa: E402
 
 REPO_ROOT = Path(__file__).parents[1]
 COMPILE_SCRIPT = Path(__file__).parent / "compile_to_combined.js"
@@ -214,15 +214,19 @@ def audit(sol_path: Path, contract_name: str, function_name: str,
             f"the wrong node"
         )
 
+    # Path-based, context-sensitive check (scripts/evm_paths.py): every path
+    # from PC 0 to the write must take the non-reverting branch of one of
+    # the gate's JUMPIs. Fail-closed on anything it cannot resolve.
+    from evm_paths import GateChecker
+    checker = GateChecker(bin_runtime)
     all_dominate = True
     per_mutation = []
     for mut_pc in mut_candidates:
-        r = check_gate_dominance(
-            str(_write_temp_combined(combined)), contract_key,
-            function_name, gate_candidates[0], mut_pc,
-        )
-        per_mutation.append({"mutation_pc": mut_pc, **r})
-        if not r["dominates"]:
+        r = checker.check(gate_candidates, mut_pc)
+        dominates = r.status == "PROTECTED"
+        per_mutation.append({"mutation_pc": mut_pc, "dominates": dominates,
+                             "status": r.status, "reason": r.reason})
+        if not dominates:
             all_dominate = False
 
     verdict = {
@@ -237,30 +241,16 @@ def audit(sol_path: Path, contract_name: str, function_name: str,
     if verbose:
         print(f"\n  Gate     : {verdict['gate_source'][:80]}")
         print(f"  Mutation : {verdict['mutation_source'][:80]}")
-        print(f"  Gate JUMPI PC        : {gate_candidates[0]}")
+        print(f"  Gate JUMPI PCs       : {gate_candidates}")
         print(f"  Mutation SSTORE PCs  : {mut_candidates}")
         for pm in per_mutation:
-            status = "DOMINATES" if pm["dominates"] else "DOES NOT DOMINATE"
-            dyn = " (unresolved dynamic jumps present)" if pm["unresolved_dynamic_jumps"] else ""
-            print(f"    PC {pm['mutation_pc']}: {status}{dyn}")
+            extra = f" ({pm['reason']})" if pm["reason"] else ""
+            print(f"    PC {pm['mutation_pc']}: {pm['status']}{extra}")
         print(f"\n  VERDICT: {'PASS -- gate dominates every write' if all_dominate else 'FAIL -- at least one write is reachable without passing the gate'}")
 
     return verdict
 
 
-_tmp_combined_cache = {}
-
-
-def _write_temp_combined(combined: dict) -> Path:
-    """check_gate_dominance takes a file path, not a dict -- cache one temp
-    file per process so we don't re-write it for every mutation candidate."""
-    key = id(combined)
-    if key not in _tmp_combined_cache:
-        f = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False)
-        json.dump(combined, f)
-        f.close()
-        _tmp_combined_cache[key] = Path(f.name)
-    return _tmp_combined_cache[key]
 
 
 def main():

@@ -410,7 +410,6 @@ def verify_step_trace(
     rank_rtol: float = RANK_RTOL,
     *,
     challenge_steps: Optional[Tuple[int, ...]] = None,
-    sample_rank_only: bool = False,
 ) -> TraceReport:
     """Runs all three Tier 1 checks. `max_batch_size` comes from the
     SERVER's configuration -- a client cannot loosen its own bound."""
@@ -475,8 +474,10 @@ def verify_step_trace(
     ceiling = {n: int(min(trace.shapes[n])) for n in matrices}
     vacuous = [n for n in matrices if _is_vacuous(trace.shapes[n], trace.batch_bound)]
     max_rank = {n: 0 for n in matrices}
-    rank_steps = challenge_steps if sample_rank_only and challenge_steps is not None else range(trace.num_steps)
-    for t in rank_steps:
+    # Every step, always: sampling the rank scan would let a single
+    # full-rank step (the forgery's residual) through with probability
+    # 1 - k/T. Sampling only applies to the Tensor-SumCheck proofs.
+    for t in range(trace.num_steps):
         step = trace.grads[t]
         for n in matrices:
             g = step.get(n)

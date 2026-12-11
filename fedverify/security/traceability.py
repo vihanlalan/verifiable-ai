@@ -60,12 +60,22 @@ from traceability import (  # noqa: E402  (scripts/traceability.py -- real srcma
     decode_srcmap, build_pc_index, source_range_to_pc_set,
     parse_src, walk_ast,
 )
-from gate_dominance import (  # noqa: E402  (scripts/gate_dominance.py -- real CFG/dominance)
-    disassemble, build_blocks, compute_dominators, block_containing,
-    JUMPI as _JUMPI,
+from gate_dominance import (  # noqa: E402  (scripts/gate_dominance.py -- disassembler)
+    disassemble, JUMPI as _JUMPI,
 )
+from evm_paths import GateChecker  # noqa: E402  (scripts/evm_paths.py -- context-sensitive CFG)
 
 SSTORE = 0x55
+# opcode -> (mnemonic, audit construct type)
+_EFFECTS = {
+    0x55: ("SSTORE", "state_mutation"),
+    0xF0: ("CREATE", "external_effect"),
+    0xF1: ("CALL", "external_effect"),
+    0xF2: ("CALLCODE", "external_effect"),
+    0xF4: ("DELEGATECALL", "external_effect"),
+    0xF5: ("CREATE2", "external_effect"),
+    0xFF: ("SELFDESTRUCT", "external_effect"),
+}
 _COMPILE_SCRIPT = _SCRIPTS_DIR / "compile_to_combined.js"
 _REPO_ROOT = Path(__file__).parents[2]
 
@@ -177,6 +187,10 @@ class TraceabilityAuditor:
         walk_ast(ast_root, _collect_modifiers)
 
         table: List[BytecodeMapping] = []
+        # One context-sensitive CFG for the whole runtime code: internal
+        # calls/returns are resolved, so "every path from PC 0 to this
+        # SSTORE passes a gate" is checked on real paths, fail-closed.
+        checker = GateChecker(bin_runtime)
 
         for func in function_nodes:
             fname = func.get("name") or "constructor"
@@ -258,15 +272,13 @@ class TraceabilityAuditor:
                     integrity_status=status, reason=reason,
                 ))
 
-            # ---- mutations: every SSTORE reachable within the function ----
-            lo, hi = min(func_pcs), max(func_pcs)
-            blocks = build_blocks(instrs, lo, hi)
-            if not blocks:
-                continue
-            entry_pc = min(blocks.keys())
-            dom = compute_dominators(blocks, entry_pc)
-            gate_blocks = {block_containing(blocks, gp) for gp in gate_jumpi_pcs}
-            gate_blocks.discard(None)
+            # ---- effects: every SSTORE, and every instruction that can
+            # move ETH or run foreign code with this contract's authority
+            # (CALL/CALLCODE/DELEGATECALL/CREATE/CREATE2/SELFDESTRUCT),
+            # attributed to the function. Auditing SSTORE alone missed an
+            # unrestricted `transfer(address(this).balance)` entirely
+            # (scripts/traceability_caveats.py, case C3). STATICCALL cannot
+            # change state and is not an effect. ----
 
             # Restrict to SSTOREs the source map actually attributes to THIS
             # function's own source text (func_pcs), not merely "somewhere
@@ -277,26 +289,24 @@ class TraceabilityAuditor:
             # to every other function whose PC range happens to straddle it,
             # and would make a REMOVED gate in this function look covered by
             # another function's still-intact gate.
-            sstore_pcs = sorted(i.pc for i in instrs if i.pc in func_pcs and i.opcode == SSTORE)
-            for spc in sstore_pcs:
-                mblock = block_containing(blocks, spc)
-                if gate_blocks:
-                    dominated = bool(gate_blocks & dom.get(mblock, set())) if mblock else False
-                    status = "VERIFIED" if dominated else "BROKEN"
-                    reason = "" if dominated else (
-                        "SSTORE is reachable without passing through any "
-                        "require() gate in this function"
-                    )
+            effect_pcs = sorted((i.pc, i.opcode) for i in instrs if i.pc in func_pcs and i.opcode in _EFFECTS)
+            for spc, effect_op in effect_pcs:
+                effect_name, construct = _EFFECTS[effect_op]
+                mblock = checker.g.block_of.get(spc)
+                if gate_jumpi_pcs:
+                    verdict = checker.check(gate_jumpi_pcs, spc)
+                    status = "VERIFIED" if verdict.status == "PROTECTED" else "BROKEN"
+                    reason = "" if status == "VERIFIED" else f"{verdict.status}: {verdict.reason}"
                 else:
                     status, reason = "UNGATED", (
                         "no require() gate found in this function's own "
-                        "body or in any modifier it applies -- this SSTORE "
+                        f"body or in any modifier it applies -- this {effect_name} "
                         "is genuinely unprotected by this analysis"
                     )
                 table.append(BytecodeMapping(
-                    source_line=0, ast_node_id=-1, construct_type="state_mutation",
-                    raw_source=f"SSTORE @0x{spc:x}", function_context=fname,
-                    evm_opcode="SSTORE", bytecode_offset=spc,
+                    source_line=0, ast_node_id=-1, construct_type=construct,
+                    raw_source=f"{effect_name} @0x{spc:x}", function_context=fname,
+                    evm_opcode=effect_name, bytecode_offset=spc,
                     frontend_hash=_hash(spc, fname),
                     backend_hash=_hash(spc, mblock),
                     integrity_status=status, reason=reason,

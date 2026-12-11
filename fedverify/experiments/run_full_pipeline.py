@@ -299,7 +299,9 @@ def run_traceability_audit(output_dir="./checkpoints/full_pipeline"):
         print(f"  FAIL Verifier.sol not found at {sol_path}")
         return None, None
 
-    auditor = TraceabilityAuditor(verbose=True)
+    # Audit the bytecode we actually deploy: onchain_bridge.py compiles with
+    # the optimizer ON (runs=200), same as compile_to_combined.js --optimize.
+    auditor = TraceabilityAuditor(verbose=True, optimize=True)
 
     # Generate the audit table
     audit_table = auditor.generate_audit_table(sol_path)

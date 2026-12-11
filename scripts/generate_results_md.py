@@ -82,8 +82,22 @@ def main():
     w(f"**Round {last['round']}:** client {mal} scored {last['tier2_scores_by_client'][str(mal)]:.2f} against a "
       f"threshold of {last['tier2_threshold']:.2f} and was excluded. **In rounds {', '.join(map(str, false_pos_rounds))}, "
       "an honest client was excluded instead** (a false positive on a heterogeneous honest client). Tier 1 accepted "
-      "the attacker's proof in every round: the rank bound does not bind at this layer width, and Tensor-SumCheck "
-      "checks computational consistency, not data honesty.\n")
+      "the attacker's update in every round. Tier 1 checks every mini-batch step's gradient against the batch-size "
+      "rank bound and replays the optimizer to the submitted weights; the attacker submits a trace re-derived for its "
+      "poisoned weights whose every step stays within that bound, which is structurally valid training. Tier 1 checks "
+      "computational consistency, not data honesty: catching the poisoned objective is Tier 2's job.\n")
+    tr = last.get("tier1_trace_by_client") or {}
+    if tr:
+        w(f"Round {last['round']} Tier 1 per client (steps, max rank per layer / ceiling, replay error):\n")
+        w("| Client | Steps | Max rank (net.1 / net.5 / net.9) | Replay error | Proofs | Accepted |")
+        w("|---|---|---|---|---|---|")
+        for cid in sorted(tr, key=int):
+            r = tr[cid]
+            ranks = " / ".join(f"{r['max_rank_by_layer'][k]}/{r['ceiling_by_layer'][k]}" for k in sorted(r["max_rank_by_layer"]))
+            err = f"{r['replay_max_error']:.1e}" if r.get("replay_max_error") is not None else "n/a"
+            label = f"{cid} (attacker)" if int(cid) == mal else cid
+            w(f"| {label} | {r['steps']} | {ranks} | {err} | {r['proofs_checked']} | {'yes' if r['accepted'] else 'no'} |")
+        w("")
     w("![Spectral scores](figures/fig6_spectral_scores.png)\n")
     w(f"### Round {last['round']} Tier-2 scores\n")
     w("| Client | Score | Threshold | Decision |")
