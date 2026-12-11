@@ -229,6 +229,66 @@ class OnChainBridge:
         self.gas_report.record(label, receipt.gasUsed, t1 - t0)
         return result
 
+    # ------------------------------------------------------------------
+    # Proof of Sampling (random Groth16 audits)
+    # ------------------------------------------------------------------
+
+    def _transact(self, fn, sender: str, label: str):
+        t0 = time.time()
+        tx_hash = fn.transact({"from": sender})
+        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash)
+        self.gas_report.record(label, receipt.gasUsed, time.time() - t0)
+        return receipt
+
+    def mine_blocks(self, n: int = 1):
+        """Advance the test chain (used to make the randomness block exist
+        and to move past audit deadlines)."""
+        self.w3.provider.ethereum_tester.mine_blocks(n)
+
+    def current_round(self) -> int:
+        return self.judge.functions.currentRound().call()
+
+    def set_audit_params(self, aggregator: str, probability_bps: int, window_blocks: int):
+        return self._transact(
+            self.judge.functions.setAuditParams(probability_bps, window_blocks),
+            aggregator, "setAuditParams",
+        )
+
+    def submit_update_sampled(self, client: str, pub_signals: List[int],
+                              spectral_score_scaled: int, weight_hash: bytes):
+        """Commit to a Groth16 public statement without posting a proof."""
+        return self._transact(
+            self.judge.functions.submitUpdateSampled(pub_signals, spectral_score_scaled, weight_hash),
+            client, "submitUpdateSampled",
+        )
+
+    def draw_audit(self, caller: str, round_: int, client: str) -> Dict:
+        receipt = self._transact(
+            self.judge.functions.drawAudit(round_, client), caller, "drawAudit",
+        )
+        event = self.judge.events.AuditDrawn().process_receipt(receipt)[0]["args"]
+        return {"selected": bool(event["selected"]), "seed": "0x" + bytes(event["seed"]).hex(),
+                "gas_used": receipt.gasUsed}
+
+    def respond_to_audit(self, client: str, round_: int, pA, pB, pC):
+        """Returns the receipt, or raises if the contract reverts (wrong
+        proof for the committed statement, deadline passed, no audit)."""
+        return self._transact(
+            self.judge.functions.respondToAudit(round_, pA, pB, pC), client, "respondToAudit",
+        )
+
+    def slash_unanswered_audit(self, caller: str, round_: int, client: str):
+        return self._transact(
+            self.judge.functions.slashUnansweredAudit(round_, client), caller, "slashUnansweredAudit",
+        )
+
+    def get_sampled_commitment(self, round_: int, client: str) -> Dict:
+        pub, submit_block, drawn, selected, resolved, deadline = (
+            self.judge.functions.getSampledCommitment(round_, client).call()
+        )
+        return {"pub_signals": [str(v) for v in pub], "submit_block": submit_block, "drawn": drawn,
+                "selected": selected, "resolved": resolved, "deadline_block": deadline}
+
     def get_model_history_length(self) -> int:
         return self.judge.functions.getModelHistoryLength().call()
 

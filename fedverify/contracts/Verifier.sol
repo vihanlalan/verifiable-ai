@@ -12,6 +12,11 @@ pragma solidity ^0.8.20;
  *   3. Slashes malicious clients (removes stake, bans participation)
  *   4. Records aggregated model hashes to the Blockchain Model Lineage
  *      Protocol (BMLP) — an immutable on-chain version history
+ *   5. Proof of Sampling: a client may commit to its update's Groth16
+ *      public statement WITHOUT a proof; a random draw (from a block hash
+ *      unknown at submission time) selects a fraction of those commitments
+ *      for audit, and an audited client must post the real proof before a
+ *      deadline or lose its whole stake (see submitUpdateSampled).
  *
  * Trust model:
  *   - The `aggregator` role is the only address that can commit models
@@ -178,6 +183,8 @@ contract FedVerifyJudge {
         minimumStake      = _minimumStake;
         currentRound      = 0;
         snarkVerifier      = IGroth16Verifier(_snarkVerifier);
+        auditProbabilityBps = 2000;  // 20% of sampled submissions are audited
+        auditWindowBlocks   = 20;    // blocks an audited client has to answer
     }
 
     // ──────────────────────────────────────────────
@@ -326,6 +333,205 @@ contract FedVerifyJudge {
         }
 
         emit UpdateSubmitted(msg.sender, currentRound, proofHash, spectralScore, accepted);
+    }
+
+    // ──────────────────────────────────────────────
+    // Proof of Sampling — random Groth16 audits
+    // ──────────────────────────────────────────────
+    //
+    // Proving every update with Groth16 is too slow (~23 s per proof), so
+    // instead a client commits to the proof's PUBLIC STATEMENT
+    // [batchRoot, w0Commit, w1Commit, lr] and only has to back it with a
+    // real proof if it is randomly selected for audit:
+    //
+    //   1. submitUpdateSampled()  -- client commits at block n.
+    //   2. drawAudit()            -- anyone, once block n+1 exists. The
+    //      seed is keccak(blockhash(n+1), client, round), which did not
+    //      exist when the client committed, so it cannot pick a statement
+    //      knowing whether it will be checked. Selected w.p.
+    //      auditProbabilityBps / 10000.
+    //   3. respondToAudit()       -- the audited client posts (pA,pB,pC);
+    //      the contract verifies it on-chain against the STORED statement.
+    //   4. slashUnansweredAudit() -- anyone, after the deadline: an audit
+    //      that was not answered with a valid proof forfeits the stake.
+    //
+    // A cheater who commits to a statement it cannot prove is caught with
+    // probability p per round, so cheating is irrational whenever
+    // p * stake > gain from one cheated round.
+    //
+    // Randomness caveat: a block hash can be biased by the block's
+    // producer (it may withhold a block). Production deployments should
+    // use a VRF (e.g. Chainlink VRF) or RANDAO with a delay instead.
+
+    /// @notice Audit probability in basis points (10000 = every submission)
+    uint256 public auditProbabilityBps;
+
+    /// @notice Blocks an audited client has to post its proof
+    uint256 public auditWindowBlocks;
+
+    struct SampledCommitment {
+        uint256[4] pubSignals;    // [batchRoot, w0Commit, w1Commit, lr]
+        uint256    submitBlock;
+        bool       drawn;
+        bool       selected;
+        bool       resolved;      // not selected, proof posted, or slashed
+        uint256    deadlineBlock;
+    }
+
+    /// @dev round -> client -> commitment (read via getSampledCommitment)
+    mapping(uint256 => mapping(address => SampledCommitment)) internal sampled;
+
+    event SampledUpdateCommitted(address indexed client, uint256 indexed round, uint256 randomnessBlock);
+    event AuditDrawn(address indexed client, uint256 indexed round, bool selected, bytes32 seed);
+    event AuditPassed(address indexed client, uint256 indexed round);
+    event AuditParamsUpdated(uint256 probabilityBps, uint256 windowBlocks);
+
+    /**
+     * @notice Commit to an update's Groth16 public statement without a proof
+     * @param pubSignals    [batchRoot, w0Commit, w1Commit, lr] the client
+     *                      must be able to prove if audited
+     * @param spectralScore Client's spectral anomaly score (scaled 1e18)
+     * @param weightHash    Hash of the submitted weight update
+     */
+    function submitUpdateSampled(
+        uint256[4] calldata pubSignals,
+        uint256 spectralScore,
+        bytes32 weightHash
+    ) external onlyRegistered {
+        SampledCommitment storage c = sampled[currentRound][msg.sender];
+        require(c.submitBlock == 0, "FedVerify: already committed this round");
+
+        c.pubSignals  = pubSignals;
+        c.submitBlock = block.number;
+
+        bytes32 proofHash = keccak256(abi.encodePacked(pubSignals));
+        bool accepted = spectralScore <= spectralThreshold;
+
+        submissions[currentRound][msg.sender] = UpdateSubmission({
+            client:        msg.sender,
+            proofHash:     proofHash,
+            spectralScore: spectralScore,
+            weightHash:    weightHash,
+            accepted:      accepted,
+            round:         currentRound
+        });
+
+        clients[msg.sender].roundsParticipated++;
+
+        if (!accepted) {
+            clients[msg.sender].roundsRejected++;
+            emit ProofRejected(msg.sender, currentRound, "spectral_threshold_exceeded");
+        }
+
+        emit UpdateSubmitted(msg.sender, currentRound, proofHash, spectralScore, accepted);
+        emit SampledUpdateCommitted(msg.sender, currentRound, block.number + 1);
+    }
+
+    /**
+     * @notice Draw whether a sampled commitment is audited. Callable by
+     *         anyone once the randomness block (submitBlock + 1) is mined.
+     * @dev    If nobody draws within 256 blocks, blockhash() returns 0 and
+     *         the commitment is audited by default -- so delaying the draw
+     *         can never help a cheater escape.
+     */
+    function drawAudit(uint256 round, address client) external {
+        SampledCommitment storage c = sampled[round][client];
+        require(c.submitBlock != 0, "FedVerify: no sampled commitment");
+        require(!c.drawn, "FedVerify: audit already drawn");
+
+        uint256 randomnessBlock = c.submitBlock + 1;
+        require(block.number > randomnessBlock, "FedVerify: randomness block not mined yet");
+
+        bytes32 blockHash = blockhash(randomnessBlock);
+        bytes32 seed;
+        bool selected;
+        if (blockHash == bytes32(0)) {
+            selected = true;  // fail-safe: stale draw means audit
+        } else {
+            seed = keccak256(abi.encodePacked(blockHash, client, round));
+            selected = uint256(seed) % 10000 < auditProbabilityBps;
+        }
+
+        c.drawn    = true;
+        c.selected = selected;
+        if (selected) {
+            c.deadlineBlock = block.number + auditWindowBlocks;
+        } else {
+            c.resolved = true;
+        }
+        emit AuditDrawn(client, round, selected, seed);
+    }
+
+    /**
+     * @notice Answer an open audit with a real Groth16 proof of the
+     *         statement committed in submitUpdateSampled()
+     */
+    function respondToAudit(
+        uint256 round,
+        uint[2] calldata pA,
+        uint[2][2] calldata pB,
+        uint[2] calldata pC
+    ) external {
+        SampledCommitment storage c = sampled[round][msg.sender];
+        require(c.selected && !c.resolved, "FedVerify: no open audit");
+        require(block.number <= c.deadlineBlock, "FedVerify: audit deadline passed");
+
+        uint[4] memory statement = c.pubSignals;
+        require(
+            snarkVerifier.verifyProof(pA, pB, pC, statement),
+            "FedVerify: invalid SNARK proof"
+        );
+
+        c.resolved = true;
+        emit AuditPassed(msg.sender, round);
+    }
+
+    /**
+     * @notice Slash a client whose audit deadline passed without a valid
+     *         proof. Callable by anyone; the stake goes to the aggregator,
+     *         same as slashClient().
+     */
+    function slashUnansweredAudit(uint256 round, address client) external {
+        SampledCommitment storage c = sampled[round][client];
+        require(c.selected && !c.resolved, "FedVerify: no open audit");
+        require(block.number > c.deadlineBlock, "FedVerify: audit deadline not reached");
+
+        c.resolved = true;
+
+        ClientInfo storage info = clients[client];
+        if (!info.isSlashed) {
+            uint256 amount = info.stake;
+            info.isSlashed = true;
+            info.stake = 0;
+            payable(aggregator).transfer(amount);
+            emit ClientSlashed(client, amount, "failed_random_audit");
+        }
+    }
+
+    /// @notice Read a sampled commitment (struct getters omit arrays)
+    function getSampledCommitment(uint256 round, address client)
+        external
+        view
+        returns (
+            uint256[4] memory pubSignals,
+            uint256 submitBlock,
+            bool drawn,
+            bool selected,
+            bool resolved,
+            uint256 deadlineBlock
+        )
+    {
+        SampledCommitment storage c = sampled[round][client];
+        return (c.pubSignals, c.submitBlock, c.drawn, c.selected, c.resolved, c.deadlineBlock);
+    }
+
+    /// @notice Tune the audit probability (basis points) and answer window
+    function setAuditParams(uint256 probabilityBps, uint256 windowBlocks) external onlyAggregator {
+        require(probabilityBps <= 10000, "FedVerify: probability above 100%");
+        require(windowBlocks > 0, "FedVerify: empty audit window");
+        auditProbabilityBps = probabilityBps;
+        auditWindowBlocks   = windowBlocks;
+        emit AuditParamsUpdated(probabilityBps, windowBlocks);
     }
 
     // ──────────────────────────────────────────────
