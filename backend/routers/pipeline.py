@@ -107,6 +107,7 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
     zk_filter = ZKVerificationFilter(
         base_aggregation_fn=spectral_fn,
         verbose=False,
+        max_batch_size=CONFIG["batch_size"],  # per-step Tier 1 rank bound
     )
     bridge = BlockchainBridge(
         spectral_threshold=CONFIG["spectral_k"],
@@ -177,6 +178,18 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
             zkp_rejected_ids=list(getattr(zk_filter, "last_rejected_ids", [])),
             spectral_flagged_ids=list(getattr(spectral_fn, "last_flagged_ids", [])),
             verified_client_ids=list(getattr(zk_filter, "last_verified_ids", [])),
+            tier1_trace_by_client={
+                cid: {
+                    "accepted": rep["ok"],
+                    "reason": rep["reason"],
+                    "steps": rep["num_steps"],
+                    "batch_bound": rep["batch_bound"],
+                    "max_rank_by_layer": rep["max_rank_by_layer"],
+                    "ceiling_by_layer": rep["ceiling_by_layer"],
+                    "vacuous_layers": rep["vacuous_layers"],
+                }
+                for cid, rep in zk_filter.last_trace_reports.items()
+            },
             bmlp_commit_hash=commit.commit_hash,
             lineage_length=len(bridge.model_lineage),
         )

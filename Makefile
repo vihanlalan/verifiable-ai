@@ -7,6 +7,7 @@ install:
 
 test:
 	python scripts/mutation_test_judge.py
+	python scripts/test_step_trace.py
 
 benchmarks:
 	python -m fedverify.experiments.run_sumcheck_benchmark

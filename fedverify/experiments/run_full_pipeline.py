@@ -145,6 +145,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
     zk_filter = ZKVerificationFilter(
         base_aggregation_fn = spectral_fn,
         verbose             = True,
+        max_batch_size      = CONFIG["batch_size"],  # per-step Tier 1 rank bound
     )
 
     # -- Initialize Blockchain Bridge (Phase 4) --
@@ -233,6 +234,22 @@ def run_full_pipeline(client_loaders, eval_loader, device):
             "tier2_threshold": None if spectral_threshold is None else float(spectral_threshold),
             "tier2_flagged_ids": list(spectral_flagged),
             "tier2_certificate_sha256": spectral_fn.round_certificate(),
+            # Per-step Tier 1 (fedverify/security/step_trace.py): what was
+            # actually checked for each client this round.
+            "tier1_trace_by_client": {
+                cid: {
+                    "accepted": rep["ok"],
+                    "reason": rep["reason"],
+                    "steps": rep["num_steps"],
+                    "batch_bound": rep["batch_bound"],
+                    "max_rank_by_layer": rep["max_rank_by_layer"],
+                    "ceiling_by_layer": rep["ceiling_by_layer"],
+                    "vacuous_layers": rep["vacuous_layers"],
+                    "replay_max_error": rep["replay_max_error"],
+                    "proofs_checked": rep["proofs_checked"],
+                }
+                for cid, rep in zk_filter.last_trace_reports.items()
+            },
         })
 
         # Track best model

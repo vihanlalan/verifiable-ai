@@ -21,7 +21,7 @@ FedVerify 2.0 passes every update through three independent tiers:
 
 | Tier | Question it answers | Mechanism |
 |------|---------------------|-----------|
-| **1 · Receipt check** | Could this update have come from real training? | **Tensor-SumCheck**: setup-free, Fiat–Shamir sum-check argument that the weight change has rank ≤ the declared sample count. **Groth16** zk-SNARK (91,074 constraints) as the escalation path. |
+| **1 · Receipt check** | Could this update have come from real training? | **Tensor-SumCheck**: setup-free, Fiat–Shamir sum-check argument, applied **per mini-batch step**: every step's gradient must have rank ≤ the server's batch size (64, below the 128-wide layers), replaying the optimizer over those gradients must reproduce the submitted weights, and Fiat–Shamir-sampled steps carry full sum-check proofs. **Groth16** zk-SNARK (91,074 constraints) as the escalation path. |
 | **2 · Peer filter** | Is this update pulling the model where nobody else is? | **DW-SVD**: distribution-whitened SVD projection with a median/MAD threshold (immune to the "self-masking" failure of mean/std yardsticks) and a heterogeneity discount for honest non-IID clients. |
 | **3 · Blockchain judge** | Can anyone rewrite what happened, or cheat without consequence? | **FedVerifyJudge** on an EVM (py-evm): staking + slashing, on-chain Groth16 verification, BMLP hash-chained model lineage, and per-parameter Merkle proofs for single-weight disputes. |
 | **Compiler audit** | Do the compiled contract's security gates still guard every storage write? | Dominator-tree **gate-dominance** analysis on disassembled EVM bytecode, validated by **mutation testing** (gates deliberately deleted). |
@@ -144,7 +144,7 @@ presentation/             5-minute demo speaker script
 ## Known limitations
 
 1. **Tier 2 runs off-chain.** The contract receives the spectral score as an argument; it does not re-verify the SVD/MAD computation. Each round now logs a SHA-256 certificate of the exact DW-SVD statistics (`tier2_certificate_sha256` in the run telemetry). Anyone holding the same updates can recompute and check the decision, but this narrows the trust gap rather than closing it.
-2. **The Tier-1 rank bound does not bind in live multi-sample rounds.** The declared samples × epochs exceeds the 64–128 layer width. It binds in the B=4 reference circuit and the wide-layer sweep.
+2. **Tier 1 checks structure, not intent.** Per-step checking (`fedverify/security/step_trace.py`, tested by `scripts/test_step_trace.py`) makes the rank bound bind on the 128-wide layers (B = 64), so made-up full-rank edits are rejected. But a real poisoned SGD step, or a deliberately rank-≤64 forgery, still passes, and the 10×128 output layer can never exceed the bound (reported as `vacuous_layers`). BatchNorm running statistics aren't covered by gradients. The recorded 5-round run predates per-step checking; re-run `run_full_pipeline.py` to refresh its telemetry.
 3. **DW-SVD vs subtle backdoors:** weak and high-variance (see table).
 4. **Statistical/threat scope:** 5 seeds, f = 1 of 8, black-box attacks in the grid. Gray/white-box attacker classes exist in `adaptive_attackers.py` but are not in the table. No formal significance tests.
 5. **Compiler audit scope:** mutants delete `require()` gates by hand rather than replaying historical compiler bugs. `--via-ir` is **not yet supported** by the auditor: under via-IR, solc maps every `JUMPI` to the whole-contract source range, so source-map-based gate localization cannot find the gate.

@@ -352,8 +352,14 @@ class TensorSumCheckVerifier:
     reveal-and-rehash opening check (O(B*M + B*K), reported separately in
     benchmarks -- see the module docstring's Scope note)."""
 
-    def __init__(self, real_tolerance: float = 1e-2):
+    def __init__(self, real_tolerance: float = 1e-2, rank_rtol: float = None):
+        """rank_rtol: if set, the hard rank-bound check counts singular
+        values above rank_rtol * sigma_max (scale-invariant -- needed for
+        float32 gradients, whose rounding-noise singular values exceed the
+        default absolute 1e-8 cutoff whenever sigma_max < 1). None keeps
+        the original effective_rank() behaviour used by the benchmarks."""
         self.real_tolerance = real_tolerance
+        self.rank_rtol = rank_rtol
 
     def verify_rounds(self, proof: TensorSumCheckProof) -> bool:
         """The genuine O(log B) SumCheck consistency check."""
@@ -399,7 +405,12 @@ class TensorSumCheckVerifier:
         M, K = W_before.shape
 
         grad_observed = (W_before - W_after) / max(lr, 1e-12)
-        if effective_rank(grad_observed) > proof.claimed_batch_size:
+        if self.rank_rtol is None:
+            observed_rank = effective_rank(grad_observed)
+        else:
+            S = np.linalg.svd(grad_observed, compute_uv=False)
+            observed_rank = int(np.sum(S > self.rank_rtol * S[0])) if len(S) and S[0] > 0 else 0
+        if observed_rank > proof.claimed_batch_size:
             return False
 
         # Field elements here are small signed fixed-point integers wearing

@@ -65,6 +65,7 @@ from fedverify.security.tensor_sumcheck import (
     TensorSumCheckProver,
     TensorSumCheckVerifier,
 )
+from fedverify.security.step_trace import StepTrace, verify_step_trace
 
 __all__ = ["GradientProof", "SumCheckProver", "SumCheckVerifier", "ZKVerificationFilter"]
 
@@ -198,6 +199,12 @@ class ZKVerificationFilter:
     Sits at the front of the pipeline:
         ZKVerificationFilter -> SpectralFilter -> weighted_fedavg
 
+    Live clients submit a StepTrace (fedverify/security/step_trace.py):
+    every mini-batch gradient, checked for rank <= max_batch_size at every
+    step, replayed to the submitted weights, with Fiat-Shamir-sampled
+    Tensor-SumCheck proofs. A bare GradientProof (whole-round statement)
+    is still accepted for the standalone benchmarks.
+
     Two-tier: Tier 1 (SumCheckVerifier) runs on every update, WITH the
     initial/final weights and lr supplied (so the rank-bound check in
     tensor_sumcheck.py actually runs, not just round-consistency). A Tier
@@ -212,9 +219,20 @@ class ZKVerificationFilter:
         base_aggregation_fn=None,
         tier2_verify_fn=None,
         verbose: bool = True,
+        max_batch_size: Optional[int] = None,
     ):
+        """
+        max_batch_size: the SERVER's configured local batch size -- the
+            per-step rank bound for StepTrace proofs. Taken from server
+            config, never from the client, so a client cannot loosen its
+            own bound. A StepTrace received while this is None is rejected
+            (fail-closed) with reason NO_SERVER_BATCH_BOUND.
+        """
         from fedverify.core.server import weighted_fedavg
         self.base_fn = base_aggregation_fn or weighted_fedavg
+        self.max_batch_size = max_batch_size
+        # client_id -> step_trace.TraceReport.to_dict() for the last round
+        self.last_trace_reports: Dict[int, Dict] = {}
         self.verifier = SumCheckVerifier()
         self.tier2_verify_fn = tier2_verify_fn
         self.verbose = verbose
@@ -234,6 +252,7 @@ class ZKVerificationFilter:
         verified_updates = []
         rejected_ids = []
         initial_weights = global_model.get_weights()
+        self.last_trace_reports = {}
 
         for update in updates:
             proof = update.get("zk_proof")
@@ -244,7 +263,17 @@ class ZKVerificationFilter:
                 continue
 
             lr = update.get("lr", 1.0)
-            tier1_ok = self.verifier.verify(proof, initial_weights, update["weights"], lr)
+            if isinstance(proof, StepTrace):
+                report = verify_step_trace(
+                    proof, initial_weights, update["weights"],
+                    max_batch_size=self.max_batch_size, expected_lr=lr,
+                )
+                self.last_trace_reports[update["client_id"]] = report.to_dict()
+                tier1_ok = report.ok
+                tier1_reason = report.reason
+            else:
+                tier1_ok = self.verifier.verify(proof, initial_weights, update["weights"], lr)
+                tier1_reason = "TIER1_FAILED"
 
             if tier1_ok:
                 verified_updates.append(update)
@@ -264,7 +293,7 @@ class ZKVerificationFilter:
                 verified_updates.append(update)
                 self.tier2_verified_count += 1
             else:
-                reason = "TIER2_REJECTED" if self.tier2_verify_fn is not None else "TIER1_FAILED_NO_TIER2"
+                reason = "TIER2_REJECTED" if self.tier2_verify_fn is not None else tier1_reason
                 rejected_ids.append((update["client_id"], reason))
                 self.rejected_count += 1
                 self.total_rejected += 1
@@ -293,7 +322,16 @@ class ZKVerificationFilter:
         for update in all_updates:
             cid = update["client_id"]
             if cid in verified_ids:
-                print(f"  |  {cid:<10} {'OK VERIFIED':<20}")
+                rep = self.last_trace_reports.get(cid)
+                detail = ""
+                if rep:
+                    ranks = ", ".join(
+                        f"{name} {rep['max_rank_by_layer'][name]}/{rep['ceiling_by_layer'][name]}"
+                        + (" (vacuous)" if name in rep["vacuous_layers"] else "")
+                        for name in rep["max_rank_by_layer"]
+                    )
+                    detail = f"  steps={rep['num_steps']} B={rep['batch_bound']} max rank: {ranks}"
+                print(f"  |  {cid:<10} {'OK VERIFIED':<20}{detail}")
             else:
                 reason = rejected_dict.get(cid, "UNKNOWN")
                 print(f"  |  {cid:<10} {'FAIL REJECTED (' + reason + ')':<20}")

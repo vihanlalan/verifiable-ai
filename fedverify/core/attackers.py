@@ -26,7 +26,6 @@ from torch.utils.data import DataLoader, Dataset
 
 from .client import FederatedClient
 from .model_registry import FederatedModel
-from fedverify.security.zkp_prover import SumCheckProver, GradientProof
 
 
 # ------------------------------------------------------------------
@@ -118,6 +117,7 @@ class MaliciousClient(FederatedClient):
         target_label: int = 1,
         attack_name: str = "label_flip",
         enable_zkp: bool = True,
+        forge_consistent_trace: bool = True,
     ):
         """
         Args:
@@ -139,11 +139,16 @@ class MaliciousClient(FederatedClient):
             source_label : source class for the backdoor trigger.
             target_label : target class to force the model toward.
             attack_name  : human-readable attack name for logging
-            enable_zkp   : if True, generate a SumCheckGKR proof.
-                           The proof is algebraically VALID because
-                           poisoned SGD produces legitimate rank-bounded
-                           gradients -- detection of semantic attacks is
-                           handled by DW-SVD (Tier 2), not Tensor-SumCheck.
+            enable_zkp   : if True, submit a per-step Tier 1 trace
+                           (fedverify/security/step_trace.py). Poisoned SGD
+                           still yields rank-bounded gradients, so a
+                           consistent trace passes Tier 1 -- detection of
+                           semantic attacks is DW-SVD's (Tier 2) job.
+            forge_consistent_trace : when the attack edits the update after
+                           training, rewrite the trace so it replays to the
+                           edited weights (strongest attacker, default).
+                           False submits the real trace, which Tier 1's
+                           replay check rejects.
         """
         super().__init__(client_id, dataloader, fed_model, enable_zkp=False)
         self.flip_fn      = flip_fn or pairwise_flip
@@ -154,7 +159,7 @@ class MaliciousClient(FederatedClient):
         self.target_label = int(target_label)
         self.attack_name  = attack_name
         self.enable_zkp   = enable_zkp
-        self._zkp_prover  = SumCheckProver(trace_dimensions=64) if enable_zkp else None
+        self.forge_consistent_trace = forge_consistent_trace
 
         # Build a poisoned dataloader by wrapping the underlying dataset
         self._poisoned_loader = self._build_poisoned_loader(dataloader)
@@ -201,7 +206,7 @@ class MaliciousClient(FederatedClient):
              backdoor, scaling) is the responsibility of DW-SVD (Tier 2).
           5. Return the poisoned update (same dict format)
         """
-        # Snapshot global weights for ZKP
+        # Snapshot global weights for the Tier 1 trace replay
         pre_train_weights = copy.deepcopy(global_weights)
 
         # Load global weights into local model
@@ -214,12 +219,22 @@ class MaliciousClient(FederatedClient):
         training_loader = self._poisoned_loader if attack_active else self.dataloader
 
         # Train on clean or poisoned data depending on the round
+        recorder = None
         start = time.time()
-        updated_weights = self.fed_model.train_round(
-            dataloader = training_loader,
-            epochs     = local_epochs,
-            lr         = lr,
-        )
+        if self.enable_zkp:
+            from fedverify.security.step_trace import TraceRecorder
+            with TraceRecorder(self.fed_model.model) as recorder:
+                updated_weights = self.fed_model.train_round(
+                    dataloader = training_loader,
+                    epochs     = local_epochs,
+                    lr         = lr,
+                )
+        else:
+            updated_weights = self.fed_model.train_round(
+                dataloader = training_loader,
+                epochs     = local_epochs,
+                lr         = lr,
+            )
         elapsed = time.time() - start
 
         if attack_active:
@@ -249,25 +264,40 @@ class MaliciousClient(FederatedClient):
             "lr"          : lr,
         }
 
-        # Phase 3: Generate a Tensor-SumCheck proof. Because this is real
-        # SGD over a real (albeit poisoned) dataset, the gradient's rank is
-        # genuinely bounded by the batch size, so the proof is
-        # ALGEBRAICALLY VALID and Tensor-SumCheck (Tier 1) will correctly
-        # accept it. This is by design: Tensor-SumCheck verifies
-        # computational structure (batch-bounded bilinear factorization),
-        # NOT semantic data honesty. Detection of label-flip, backdoor,
-        # and scaling attacks is handled by DW-SVD (Tier 2, spectral
-        # filter) which operates on the statistical distribution of
-        # updates across clients.
-        if self._zkp_prover is not None:
-            claimed_batch_size = max(1, num_samples * local_epochs)
-            proof = self._zkp_prover.generate_proof(
-                initial_weights    = pre_train_weights,
-                final_weights      = updated_weights,
-                claimed_batch_size = claimed_batch_size,
-                lr                 = lr,
-            )
-            result["zk_proof"] = proof
+        # Phase 3: per-step Tier 1 trace (see fedverify/security/step_trace.py).
+        # The honest-round trace is the real one. When the attack is active
+        # the submitted weights were edited AFTER training (50x scaling +
+        # output-layer logit shift), so the real trace no longer replays to
+        # them:
+        #   forge_consistent_trace=False -- naive attacker submits its real
+        #       trace; Tier 1's replay check rejects it (REPLAY_MISMATCH).
+        #   forge_consistent_trace=True (default, the strongest attacker) --
+        #       rewrites the trace to replay exactly to the poisoned weights
+        #       (gradients x scale, plus one residual step). Every gradient
+        #       stays rank <= B: scaling preserves rank and the residual only
+        #       touches the 10x128 output layer, whose rank ceiling (10) is
+        #       below B. It therefore PASSES Tier 1 -- correctly, since
+        #       Tier 1 checks computational structure, not data honesty --
+        #       and detection is DW-SVD's (Tier 2) job.
+        if recorder is not None:
+            from fedverify.core.client import _loader_batch_size
+            from fedverify.security.step_trace import forge_trace_for_target
+
+            batch_bound = _loader_batch_size(self.dataloader)
+            grads = None
+            if attack_active and self.forge_consistent_trace:
+                names = [n for n, p in self.fed_model.model.named_parameters() if p.requires_grad]
+                grads = forge_trace_for_target(
+                    optimizer   = recorder.optimizer_cfg,
+                    param_names = names,
+                    w0          = {n: pre_train_weights[n].detach().cpu().double().numpy() for n in names},
+                    honest_grads= recorder.grads,
+                    target      = {n: updated_weights[n].detach().cpu().double().numpy() for n in names},
+                    scale       = self.scale_factor,
+                )
+            t_proof = time.time()
+            result["zk_proof"] = recorder.finalize(batch_bound=batch_bound, grads=grads)
+            result["proof_time_s"] = round(time.time() - t_proof, 3)
 
         return result
 

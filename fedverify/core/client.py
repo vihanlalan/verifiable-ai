@@ -18,13 +18,13 @@ Phase 2 additions:
   - Spectral Score attached to submission (handled by SpectralFilter)
 
 Phase 3 additions:
-  - ZK proof (SumCheckGKR) proving honest gradient computation
-  - Proof is generated from the weight transition and attached to
-    the return dict for the server's ZKVerificationFilter
+  - Per-step training trace (fedverify/security/step_trace.py): every
+    mini-batch gradient is recorded and attached as "zk_proof" for the
+    server's ZKVerificationFilter (rank <= batch size per step, replay,
+    sampled Tensor-SumCheck proofs)
 """
 
 import torch
-import copy
 import time
 from typing import Any, Dict, Optional
 from .model_registry import FederatedModel
@@ -58,10 +58,6 @@ class FederatedClient:
         self.dataloader = dataloader
         self.fed_model  = fed_model
         self.enable_zkp = enable_zkp
-        self._zkp_prover = None
-        if enable_zkp:
-            from fedverify.security.zkp_prover import SumCheckProver
-            self._zkp_prover = SumCheckProver(trace_dimensions=64)
 
     def train(
         self,
@@ -93,21 +89,31 @@ class FederatedClient:
               "loss"          : average training loss (if returned by train_round)
 
         Phase 3 additions:
-              "zk_proof" : GradientProof (from SumCheckGKR prover)
+              "zk_proof" : StepTrace (fedverify/security/step_trace.py)
         """
-        # Snapshot the global weights BEFORE training (needed for ZKP)
-        pre_train_weights = copy.deepcopy(global_weights)
-
         # Initialize local model from current global weights
         self.fed_model.set_weights(global_weights)
 
-        # Time the local training
+        # Time the local training. With ZK enabled, every optimizer step's
+        # gradient is recorded (Tier 1 proves each step separately -- see
+        # fedverify/security/step_trace.py for why a single whole-round
+        # statement was vacuous).
+        recorder = None
         start = time.time()
-        updated_weights = self.fed_model.train_round(
-            dataloader = self.dataloader,
-            epochs     = local_epochs,
-            lr         = lr,
-        )
+        if self.enable_zkp:
+            from fedverify.security.step_trace import TraceRecorder
+            with TraceRecorder(self.fed_model.model) as recorder:
+                updated_weights = self.fed_model.train_round(
+                    dataloader = self.dataloader,
+                    epochs     = local_epochs,
+                    lr         = lr,
+                )
+        else:
+            updated_weights = self.fed_model.train_round(
+                dataloader = self.dataloader,
+                epochs     = local_epochs,
+                lr         = lr,
+            )
         elapsed = time.time() - start
 
         # Count samples for weighted FedAvg
@@ -121,22 +127,15 @@ class FederatedClient:
             "lr"          : lr,
         }
 
-        # Phase 3: Generate ZK proof of honest computation.
-        # claimed_batch_size = num_samples * local_epochs is a real (if
-        # loose for multi-step training) rank bound on the cumulative
-        # weight delta: an honest SGD step over B examples yields a
-        # gradient of rank <= B, and rank is subadditive over the sum of
-        # local_epochs*num_batches such steps -- see tensor_sumcheck.py's
-        # module docstring for the soundness argument this closes.
-        if self._zkp_prover is not None:
-            claimed_batch_size = max(1, num_samples * local_epochs)
-            proof = self._zkp_prover.generate_proof(
-                initial_weights    = pre_train_weights,
-                final_weights      = updated_weights,
-                claimed_batch_size = claimed_batch_size,
-                lr                 = lr,
-            )
-            result["zk_proof"] = proof
+        # Phase 3: per-step Tier 1 trace (rank <= batch size at every step,
+        # replay-bound to the submitted weights, Fiat-Shamir-sampled
+        # Tensor-SumCheck proofs). The rank bound is the loader's batch
+        # size; the server independently caps it at its own configured
+        # value, so a client cannot loosen it.
+        if recorder is not None:
+            t_proof = time.time()
+            result["zk_proof"] = recorder.finalize(batch_bound=_loader_batch_size(self.dataloader))
+            result["proof_time_s"] = round(time.time() - t_proof, 3)
 
         return result
 
@@ -150,3 +149,16 @@ class FederatedClient:
                 batch[1].size(0) if isinstance(batch, (list, tuple)) else 1
                 for batch in self.dataloader
             )
+
+
+def _loader_batch_size(dataloader: Any) -> int:
+    """The per-step rank bound: the loader's configured batch size."""
+    bs = getattr(dataloader, "batch_size", None)
+    if bs is None:
+        sampler = getattr(dataloader, "batch_sampler", None)
+        bs = getattr(sampler, "batch_size", None)
+    if bs is None:
+        raise ValueError(
+            "Per-step Tier 1 needs a DataLoader with a fixed batch_size (the rank bound)"
+        )
+    return int(bs)
