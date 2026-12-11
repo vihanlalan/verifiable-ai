@@ -19,6 +19,7 @@ Run from the project root:
     python -m fedverify.experiments.run_full_pipeline
 """
 
+import argparse
 import json
 import os
 import torch
@@ -28,6 +29,7 @@ from fedverify.core.attackers import MaliciousClient, targeted_flip_factory
 from fedverify.core.server import weighted_fedavg
 from fedverify.models import MLPModel
 from fedverify.security import SpectralFilter, ZKVerificationFilter
+from fedverify.security.proof_of_sampling import ProofOfSampling
 from fedverify.contracts.blockchain_bridge import BlockchainBridge, compute_merkle_root
 from fedverify.security.traceability import TraceabilityAuditor
 from fedverify.data import RealFEMNISTPartitioner
@@ -92,7 +94,7 @@ def make_global_model(device):
 # Phase 3-4: Full Security Pipeline Run
 # ----------------------------------------------
 
-def run_full_pipeline(client_loaders, eval_loader, device):
+def run_full_pipeline(client_loaders, eval_loader, device, *, proof_of_sampling=False):
     """
     Runs the complete security pipeline:
       ZKVerifier ? SpectralFilter ? weighted_fedavg
@@ -104,6 +106,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
 
     global_model = make_global_model(device)
     mal_id = CONFIG["malicious_id"]
+    output_dir = "./checkpoints/sampling_pipeline" if proof_of_sampling else "./checkpoints/full_pipeline"
 
     # -- Build clients --
     clients = []
@@ -123,6 +126,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
                 source_label       = CONFIG["source_label"],
                 target_label       = CONFIG["target_label"],
                 enable_zkp         = True,
+                defer_step_proofs  = proof_of_sampling,
             ))
             print(f"  WARN Client {i} is MALICIOUS (targeted {CONFIG['source_label']}->{CONFIG['target_label']} "
                   f"flip, {CONFIG['scale_factor']}x scaling, sleeper onset round {CONFIG['attack_start_round']})")
@@ -132,6 +136,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
                 dataloader = loader,
                 fed_model  = client_model,
                 enable_zkp = True,  # All honest clients generate valid proofs
+                defer_step_proofs = proof_of_sampling,
             ))
 
     # -- Build aggregation pipeline --
@@ -142,10 +147,12 @@ def run_full_pipeline(client_loaders, eval_loader, device):
     )
 
     # Layer 2: ZKVerificationFilter wraps SpectralFilter
+    sampling = ProofOfSampling(clients, expected_lr=CONFIG["lr"]) if proof_of_sampling else None
     zk_filter = ZKVerificationFilter(
         base_aggregation_fn = spectral_fn,
         verbose             = True,
         max_batch_size      = CONFIG["batch_size"],  # per-step Tier 1 rank bound
+        sampling            = sampling,
     )
 
     # -- Initialize Blockchain Bridge (Phase 4) --
@@ -165,7 +172,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
         clients         = clients,
         eval_dataloader = eval_loader,
         aggregation_fn  = zk_filter,
-        checkpoint_dir  = "./checkpoints/full_pipeline",
+        checkpoint_dir  = output_dir,
     )
 
     # -- Run federated training with BMLP commits --
@@ -196,7 +203,6 @@ def run_full_pipeline(client_loaders, eval_loader, device):
         )
 
         # Export BMLP lineage JSON so the frontend can display it
-        output_dir = os.path.join("./checkpoints", "full_pipeline")
         os.makedirs(output_dir, exist_ok=True)
         lineage_path = os.path.join(output_dir, "lineage.json")
         try:
@@ -213,9 +219,10 @@ def run_full_pipeline(client_loaders, eval_loader, device):
         # narrative from the numbers again.
         mal_id = CONFIG["malicious_id"]
         tier1_rejected = mal_id in getattr(zk_filter, "last_rejected_ids", [])
-        spectral_scores = getattr(spectral_fn, "last_scores", None)
-        spectral_flagged = getattr(spectral_fn, "last_flagged_ids", [])
-        spectral_threshold = getattr(spectral_fn, "last_threshold", None)
+        spectral_ran = sampling is None or bool(zk_filter.last_verified_ids)
+        spectral_scores = spectral_fn.last_scores if spectral_ran else None
+        spectral_flagged = spectral_fn.last_flagged_ids if spectral_ran else []
+        spectral_threshold = spectral_fn.last_threshold if spectral_ran else None
         # last_scores is indexed by SURVIVING clients only (spectral_fn only
         # ever sees clients that passed Tier 1) -- reconstruct a client_id ->
         # score map explicitly rather than assuming a fixed ordering.
@@ -233,7 +240,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
             "tier2_scores_by_client": score_by_client,
             "tier2_threshold": None if spectral_threshold is None else float(spectral_threshold),
             "tier2_flagged_ids": list(spectral_flagged),
-            "tier2_certificate_sha256": spectral_fn.round_certificate(),
+            "tier2_certificate_sha256": spectral_fn.round_certificate() if spectral_ran else None,
             # Per-step Tier 1 (fedverify/security/step_trace.py): what was
             # actually checked for each client this round.
             "tier1_trace_by_client": {
@@ -251,13 +258,15 @@ def run_full_pipeline(client_loaders, eval_loader, device):
                 for cid, rep in zk_filter.last_trace_reports.items()
             },
         })
+        if sampling is not None:
+            telemetry[-1]["proof_of_sampling"] = sampling.last_round
 
         # Track best model
         if accuracy > server.best_metric:
             server.best_metric = accuracy
             server.best_weights = global_model.get_weights()
 
-    telemetry_path = os.path.join("./checkpoints", "full_pipeline", "run_telemetry.json")
+    telemetry_path = os.path.join(output_dir, "run_telemetry.json")
     with open(telemetry_path, "w") as f:
         json.dump(telemetry, f, indent=2)
     print(f"\n  Real per-round telemetry written to {telemetry_path}")
@@ -275,7 +284,7 @@ def run_full_pipeline(client_loaders, eval_loader, device):
 # Phase 5: Traceability Audit
 # ----------------------------------------------
 
-def run_traceability_audit():
+def run_traceability_audit(output_dir="./checkpoints/full_pipeline"):
     """Runs the Dual-Layer Traceability Protocol on Verifier.sol."""
     print("\n" + "#" * 65)
     print("  PHASE 5 -- Dual-Layer Traceability Protocol")
@@ -302,7 +311,6 @@ def run_traceability_audit():
     integrity_result = auditor.verify_integrity(audit_table)
 
     # Export to JSON
-    output_dir = "./checkpoints/full_pipeline"
     os.makedirs(output_dir, exist_ok=True)
     auditor.export_json(audit_table, os.path.join(output_dir, "traceability_audit.json"))
 
@@ -380,17 +388,23 @@ def print_final_report(history, bridge, integrity_result, telemetry=None):
 # ----------------------------------------------
 
 def main():
+    parser = argparse.ArgumentParser(description="Run the FedVerify FEMNIST pipeline")
+    parser.add_argument("--proof-of-sampling", action="store_true", help="Enable adaptive Tier 1 sampling")
+    args = parser.parse_args()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"\n  Device: {device.type.upper()}")
-    print("  Loading MNIST...")
+    print("  Loading FEMNIST...")
 
     client_loaders, eval_loader = load_data()
 
     # Run Phases 1-4: Full federated pipeline with security
-    history, bridge, telemetry = run_full_pipeline(client_loaders, eval_loader, device)
+    history, bridge, telemetry = run_full_pipeline(
+        client_loaders, eval_loader, device, proof_of_sampling=args.proof_of_sampling,
+    )
 
     # Run Phase 5: Traceability audit
-    audit_table, integrity_result = run_traceability_audit()
+    audit_dir = "./checkpoints/sampling_pipeline" if args.proof_of_sampling else "./checkpoints/full_pipeline"
+    audit_table, integrity_result = run_traceability_audit(output_dir=audit_dir)
 
     # Print comprehensive report
     print_final_report(history, bridge, integrity_result, telemetry)

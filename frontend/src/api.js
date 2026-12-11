@@ -26,6 +26,7 @@ export const api = {
   registerClient: (body) => req('POST', '/chain/register-client', body),
   submitUpdate: (body) => req('POST', '/chain/submit-update', body),
   submitUpdateWithProof: (body) => req('POST', '/chain/submit-update-with-proof', body),
+  sampledGroth16: (body) => req('POST', '/chain/sampled-groth16', body),
   commitModel: (body) => req('POST', '/chain/commit-model', body),
   slashClient: (body) => req('POST', '/chain/slash-client', body),
   gasReport: () => req('GET', '/chain/gas-report'),

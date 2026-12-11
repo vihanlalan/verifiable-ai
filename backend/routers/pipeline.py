@@ -22,6 +22,7 @@ from fedverify.core.server import weighted_fedavg
 from fedverify.experiments.run_full_pipeline import CONFIG, load_data, run_traceability_audit
 from fedverify.models import MLPModel
 from fedverify.security import SpectralFilter, ZKVerificationFilter
+from fedverify.security.proof_of_sampling import ProofOfSampling
 
 router = APIRouter(prefix="/api/pipeline", tags=["pipeline"])
 
@@ -30,15 +31,12 @@ REPO_ROOT = Path(__file__).parents[2]
 # overwrite the recorded run (checkpoints/full_pipeline/) that the paper's
 # figures and the website's replay are generated from.
 PIPELINE_DIR = REPO_ROOT / "checkpoints" / "api_pipeline_live"
-LINEAGE_PATH = PIPELINE_DIR / "lineage.json"
-# run_traceability_audit() always writes here; it is deterministic for a
-# given Verifier.sol, so re-writing it during a live run is harmless.
-AUDIT_PATH = REPO_ROOT / "checkpoints" / "full_pipeline" / "traceability_audit.json"
 
 
 class PipelineRunRequest(BaseModel):
     global_rounds: int = CONFIG["global_rounds"]
     local_epochs: int = CONFIG["local_epochs"]
+    proof_of_sampling: bool = False
 
 
 def _append(job: Job, **payload):
@@ -56,6 +54,8 @@ def _load_json(path: Path):
 
 def _run_pipeline(job: Job, req: PipelineRunRequest):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    run_dir = PIPELINE_DIR / job.id
+    lineage_path = run_dir / "lineage.json"
 
     _append(job, phase=1, stage="setup", status="running", message="Loading FEMNIST data and building the client pool")
     client_loaders, eval_loader = load_data()
@@ -86,6 +86,7 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
                     source_label=CONFIG["source_label"],
                     target_label=CONFIG["target_label"],
                     enable_zkp=True,
+                    defer_step_proofs=req.proof_of_sampling,
                 )
             )
         else:
@@ -95,19 +96,23 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
                     dataloader=loader,
                     fed_model=client_model,
                     enable_zkp=True,
+                    defer_step_proofs=req.proof_of_sampling,
                 )
             )
 
-    _append(job, phase=2, stage="pipeline", status="running", message="Initializing ZK verification, spectral filtering, and BMLP bridge")
+    verification = "Proof of Sampling" if req.proof_of_sampling else "Tier 1 verification"
+    _append(job, phase=2, stage="pipeline", status="running", message=f"Initializing {verification}, spectral filtering, and BMLP bridge")
     spectral_fn = SpectralFilter(
         base_aggregation_fn=weighted_fedavg,
         sensitivity=CONFIG["spectral_k"],
         verbose=False,
     )
+    sampling = ProofOfSampling(clients, expected_lr=CONFIG["lr"]) if req.proof_of_sampling else None
     zk_filter = ZKVerificationFilter(
         base_aggregation_fn=spectral_fn,
         verbose=False,
         max_batch_size=CONFIG["batch_size"],  # per-step Tier 1 rank bound
+        sampling=sampling,
     )
     bridge = BlockchainBridge(
         spectral_threshold=CONFIG["spectral_k"],
@@ -123,10 +128,11 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
         clients=clients,
         eval_dataloader=eval_loader,
         aggregation_fn=zk_filter,
-        checkpoint_dir=str(PIPELINE_DIR),
+        checkpoint_dir=str(run_dir),
     )
 
     history = []
+    sampling_history = []
     best_accuracy = 0.0
 
     _append(job, phase=3, stage="training", status="running", message=f"Running {req.global_rounds} federated rounds with ZK + spectral defenses")
@@ -151,16 +157,21 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
             num_clients=round_log["num_clients"],
         )
 
-        PIPELINE_DIR.mkdir(parents=True, exist_ok=True)
-        bridge.export_lineage_json(str(LINEAGE_PATH))
+        run_dir.mkdir(parents=True, exist_ok=True)
+        bridge.export_lineage_json(str(lineage_path))
 
         rejected = list(getattr(zk_filter, "last_rejected_ids", []))
         surviving = [cid for cid in range(len(clients)) if cid not in rejected]
-        raw_scores = getattr(spectral_fn, "last_scores", None)
+        spectral_ran = sampling is None or bool(zk_filter.last_verified_ids)
+        raw_scores = spectral_fn.last_scores if spectral_ran else None
         scores_by_client = {}
         if raw_scores is not None:
             scores_by_client = {cid: float(v) for cid, v in zip(surviving, raw_scores.tolist())}
-        threshold = getattr(spectral_fn, "last_threshold", None)
+        threshold = spectral_fn.last_threshold if spectral_ran else None
+        sampling_fields = {}
+        if sampling is not None:
+            sampling_history.append(sampling.last_round)
+            sampling_fields["proof_of_sampling"] = sampling.last_round
 
         _append(
             job,
@@ -170,13 +181,13 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
             attack_active=round_num >= CONFIG["attack_start_round"],
             tier2_scores_by_client=scores_by_client,
             tier2_threshold=None if threshold is None else float(threshold),
-            tier2_certificate_sha256=spectral_fn.round_certificate(),
+            tier2_certificate_sha256=spectral_fn.round_certificate() if spectral_ran else None,
             round=round_num,
             status="running",
             accuracy=accuracy,
             loss=loss,
             zkp_rejected_ids=list(getattr(zk_filter, "last_rejected_ids", [])),
-            spectral_flagged_ids=list(getattr(spectral_fn, "last_flagged_ids", [])),
+            spectral_flagged_ids=list(spectral_fn.last_flagged_ids) if spectral_ran else [],
             verified_client_ids=list(getattr(zk_filter, "last_verified_ids", [])),
             tier1_trace_by_client={
                 cid: {
@@ -192,13 +203,14 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
             },
             bmlp_commit_hash=commit.commit_hash,
             lineage_length=len(bridge.model_lineage),
+            **sampling_fields,
         )
 
     _append(job, phase=5, stage="audit", status="running", message="Running traceability audit on Verifier.sol")
-    _, integrity_result = run_traceability_audit()
+    _, integrity_result = run_traceability_audit(output_dir=run_dir)
 
-    lineage = _load_json(LINEAGE_PATH) or []
-    audit_json = _load_json(AUDIT_PATH) or []
+    lineage = _load_json(lineage_path) or []
+    audit_json = _load_json(run_dir / "traceability_audit.json") or []
     bridge_stats = bridge.get_statistics()
 
     result = {
@@ -215,6 +227,10 @@ def _run_pipeline(job: Job, req: PipelineRunRequest):
             "integrity_ok": bool(integrity_result["is_valid"]) if integrity_result else None,
         },
     }
+    if sampling is not None:
+        result["proof_of_sampling"] = sampling_history
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "proof_of_sampling.json").write_text(json.dumps(sampling_history, indent=2), encoding="utf-8")
 
     _append(
         job,

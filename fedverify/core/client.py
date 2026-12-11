@@ -45,6 +45,7 @@ class FederatedClient:
         dataloader: Any,
         fed_model: FederatedModel,
         enable_zkp: bool = True,
+        defer_step_proofs: bool = False,
     ):
         """
         Args:
@@ -58,6 +59,8 @@ class FederatedClient:
         self.dataloader = dataloader
         self.fed_model  = fed_model
         self.enable_zkp = enable_zkp
+        self.defer_step_proofs = defer_step_proofs
+        self._committed_trace = None
 
     def train(
         self,
@@ -134,10 +137,26 @@ class FederatedClient:
         # value, so a client cannot loosen it.
         if recorder is not None:
             t_proof = time.time()
-            result["zk_proof"] = recorder.finalize(batch_bound=_loader_batch_size(self.dataloader))
+            result["zk_proof"] = self._submit_trace(recorder, _loader_batch_size(self.dataloader))
             result["proof_time_s"] = round(time.time() - t_proof, 3)
 
         return result
+
+    def _submit_trace(self, recorder, batch_bound, grads=None):
+        if not self.defer_step_proofs:
+            return recorder.finalize(batch_bound=batch_bound, grads=grads)
+        self._committed_trace = recorder.finalize(batch_bound=batch_bound, sample_k=0, grads=grads)
+        return self._committed_trace
+
+    def prove_trace_challenge(self, commitment, steps):
+        """Answer the round's challenge against this client's submitted trace."""
+        from fedverify.security.step_trace import prove_trace_steps
+
+        trace = self._committed_trace
+        if trace is None or trace.commitment != commitment:
+            raise ValueError("Challenge does not name the client's current trace")
+        self._committed_trace = None
+        return prove_trace_steps(trace, steps)
 
     def _count_samples(self) -> int:
         """Counts total samples in the local dataloader."""

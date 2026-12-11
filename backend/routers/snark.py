@@ -17,7 +17,7 @@ from fedverify.security.snark_prover import (
     SnarkVerifier,
     WitnessGenerationError,
 )
-from fedverify.security.witness_builder import build_instance
+from fedverify.security.witness_builder import build_instance, demo_gradient_inputs
 
 from backend.state import state
 
@@ -26,18 +26,6 @@ router = APIRouter(prefix="/api/snark", tags=["snark"])
 _prover = SnarkProver()
 _verifier = SnarkVerifier()
 _last_proof = {"proof": None, "public_signals": None}
-
-
-def _random_instance(seed: int):
-    rng = np.random.default_rng(seed)
-    L1W = rng.uniform(-1.0, 1.0, size=(IN, HID))
-    L1B = rng.uniform(-0.5, 0.5, size=(HID,))
-    L2W = rng.uniform(-1.0, 1.0, size=(HID, OUT))
-    L2B = rng.uniform(-0.5, 0.5, size=(OUT,))
-    x_batch = rng.uniform(-1.0, 1.0, size=(BATCH, IN))
-    y_batch = rng.uniform(-1.0, 1.0, size=(BATCH, OUT))
-    lr = 0.05
-    return L1W, L1B, L2W, L2B, x_batch, y_batch, lr
 
 
 class ProveRequest(BaseModel):
@@ -60,7 +48,7 @@ class ProveResponse(BaseModel):
 
 @router.post("/prove", response_model=ProveResponse)
 def prove(req: ProveRequest):
-    L1W, L1B, L2W, L2B, x, y, lr = _random_instance(req.seed)
+    L1W, L1B, L2W, L2B, x, y, lr = demo_gradient_inputs(req.seed)
 
     forged = None
     if not req.honest:
@@ -228,7 +216,7 @@ def _run_fast_check(scenario: str, seed: int):
 
 
 def _run_deep_check(scenario: str, seed: int):
-    L1W, L1B, L2W, L2B, x, y, lr = _random_instance(seed)
+    L1W, L1B, L2W, L2B, x, y, lr = demo_gradient_inputs(seed)
     forged = None
     if scenario == "poisoned":
         y = -np.tanh(x[:, :OUT])  # sign-flipped labels, as in run_snark_data_poisoning_demo

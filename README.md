@@ -104,6 +104,33 @@ cd frontend && npm run dev                          # terminal 2 → http://loca
 
 Live re-runs from the website write to `checkpoints/api_pipeline_live/`, never over the recorded run.
 
+### Proof of Sampling research mode
+
+In **Big Picture → Watch a real 5-round run**, select **Use Proof of Sampling** and start a live run. The API accepts `{"proof_of_sampling": true}` at `POST /api/pipeline/run`. To run the same policy from the command line:
+
+```bash
+python -m fedverify.experiments.run_full_pipeline --proof-of-sampling
+```
+
+The CLI writes its traceability audit, model lineage, and per-round telemetry under `checkpoints/sampling_pipeline/`. Live jobs save their sampling transcript to `checkpoints/api_pipeline_live/<job_id>/proof_of_sampling.json`.
+
+**Research basis.** Hyperbolic's PoSP samples independent recomputation of a deterministic task after the asserter submits its result. Its honest equilibrium depends on rewards, penalties, accurate arbitration, and assumptions about collusion. For FedVerify's private local training, the useful idea is the timing of the challenge. VeriML provides prior art for choosing random iterations in a committed training trace. FedVerify's extension uses each registered client's recent verification evidence to allocate the Tier 1 audit budget alongside DW-SVD. [PoSP, §§2–3](https://arxiv.org/html/2405.00295v3) · [VeriML](https://arxiv.org/abs/1909.06961)
+
+1. Each client submits weights and a SHA-256 commitment to its gradient trace without generating proofs. After receiving the round's submissions, the coordinator draws a fresh nonce. Domain-separated HMAC-SHA-256 draws bind the audit and the sampled step indices to the round, client ID, and trace commitment.
+2. The client generates Tensor-SumCheck proofs for the requested steps. The server checks tensor formats and the commitment across the full trace and replays the declared optimizer against the submitted trainable weights. Below two consecutive clean rounds, it checks ranks at every step and requests proofs for up to four steps.
+3. After two clean rounds, the standard reduced audit checks ranks and requests proofs at up to two steps. A 25% independent chance per eligible submission selects a full rank scan and up to four proof steps. Rejected or missing updates and DW-SVD flags reset the clean streak. Each clean round requires at least one verified proof. When every submission fails Tier 1, the round keeps the previous global weights.
+4. Updates that pass Tier 1 still flow through DW-SVD and weighted FedAvg. The existing lineage bridge commits the resulting model. Off-chain telemetry includes the nonce, commitment, chosen steps, audit mode, matrix rank and proof counts, timings, and evidence status.
+
+**Coverage and cost.** With `T` committed steps, `b` steps containing a detectable rank violation, and `k` sampled steps, a uniform sample without replacement misses all violations with probability `C(T−b,k) / C(T,k)`. For an eligible client with at least one rank violation, the random full scan multiplies that miss probability by `0.75`. One bad step in a 100-step trace therefore has a 26.5% chance of detection across the two audit modes. On long traces with the same number of proof-bearing layers per step, eligible updates average 2.5 requested proof steps versus four in the standard pipeline. The full trace still has to be transmitted, hashed, and replayed. Compare matrix rank counts, proof counts and timings, and detection outcomes across runs before making a latency or robustness claim.
+
+An eligible client has passed the recorded checks and can still submit poisoned training or a rank-bounded forgery. The prototype trusts an in-process coordinator for fresh randomness and registered client identities. It implements no PoSP reward or arbitration game. Tensor-SumCheck exposes the gradient trace to the coordinator and provides structural evidence. The existing Groth16 circuit is zero-knowledge for its fixed 8→4→2 SGD statement. A live zero-knowledge audit would need a proof for the FEMNIST model and optimizer, with public inputs binding each sampled step to the round's committed trace.
+
+**Sampled zero-knowledge demo.** In **Blockchain Judge → Sample Groth16 proofs**, the judge stores a hash of the four public signals for one GradientStep before drawing an audit on a fresh local EVM. The statement must start from the round's model commitment (`setRoundModelCommit`) and can be committed only once, so nobody can reuse a statement that is already proven; the demo shows a second client's copy being refused. Only selected submissions call the prover. The judge checks that the answered signals hash to the committed ones and verifies the proof against them. The 20% setting calls for one proof per five submissions in expectation. Measured gas: about 240k to commit, 35k to draw and 252k to answer, so about 326k per update at 20% against 391k for `submitUpdateWithSnarkProof` on every update (`python scripts/test_sampling_contract.py`). Use 0% and 100% to show each path on demand. The proof path needs the wasm and zkey from the [circuit setup](fedverify/security/circuits/README.md). The demo exports a matching Solidity verifier from the local zkey, which also works with a rebuilt setup. The draw uses a future block hash, which a real block producer can influence. This demo exercises the existing contract's proof flow without using pending audit records as approvals for model aggregation.
+
+```bash
+python -m pytest -q scripts/test_proof_of_sampling.py scripts/test_sampled_groth16.py
+```
+
 ### Experiments
 
 ```bash

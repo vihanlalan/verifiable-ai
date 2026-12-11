@@ -138,6 +138,7 @@ class SpectralFilter:
         self.round_num += 1
         self.last_flagged_ids = []
         self.last_scores = None
+        self.last_threshold = None
         n_clients = len(updates)
 
         if n_clients <= self.min_clients:

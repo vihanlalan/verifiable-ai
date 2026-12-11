@@ -182,10 +182,50 @@ function LiveContract() {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Step 3: model history chain (recorded) + tamper illustration
-// ---------------------------------------------------------------------------
+function SampledGroth16() {
+  const { busy, error, run } = useAction()
+  const [probability, setProbability] = useState(2000)
+  const [result, setResult] = useState(null)
 
+  return (
+    <Section title="Sample Groth16 proofs" tech="GradientStep · commit → audit draw → proof on demand">
+      <div className="space-y-3 rounded-xl border border-slate-800 bg-[#111726] p-5">
+        <p className="text-sm text-slate-400">A local test chain commits one 8→4→2 SGD step before drawing an audit. A selected client generates a proof that the contract verifies against the stored commitment.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-slate-300">
+            Audit probability
+            <select className="rounded border border-slate-700 bg-slate-900 p-2" disabled={!!busy} value={probability} onChange={(e) => setProbability(Number(e.target.value))}>
+              <option value={2000}>20% · random draw</option>
+              <option value={10000}>100% · show proof path</option>
+              <option value={0}>0% · show skip path</option>
+            </select>
+          </label>
+          <Button disabled={!!busy} onClick={() => run('audit', async () => {
+            setResult(null)
+            setResult(await api.sampledGroth16({ probability_bps: probability }))
+          })}>
+            {busy ? <Spinner /> : 'Run sampled audit'}
+          </Button>
+        </div>
+        {result && (
+          <div role="status" className="space-y-1 text-sm text-slate-300">
+            <p>{result.outcome === 'proof_verified' ? `Selected and verified on-chain · ${result.proof_time_s.toFixed(2)} s to prove` : 'Audit skipped · no proof generated'}</p>
+            <p className="text-xs text-slate-400">
+              Commit {result.commit_gas.toLocaleString()} gas · Draw {result.draw_gas.toLocaleString()} gas
+              {result.response_gas != null && ` · Proof response ${result.response_gas.toLocaleString()} gas`}
+            </p>
+            {result.replay_rejected && (
+              <p className="text-xs text-emerald-400">A second client re-committing the same statement was refused, so a proof can't be reused.</p>
+            )}
+          </div>
+        )}
+        <ErrorBox error={error} />
+      </div>
+    </Section>
+  )
+}
+
+// Recorded BMLP model history and tamper demonstration.
 function HistoryChain({ lineage }) {
   const [tampered, setTampered] = useState(null)
   return (
@@ -378,6 +418,7 @@ export default function BlockchainJudge() {
       </Analogy>
 
       <LiveContract />
+      <SampledGroth16 />
 
       <Section title="Step 3: Tamper-proof version history" tech="BMLP hash chain over model commits">
         {data?.pipeline_lineage?.length ? <HistoryChain lineage={data.pipeline_lineage} /> : <div className="text-sm text-slate-500">No recorded lineage found.</div>}

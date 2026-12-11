@@ -39,8 +39,10 @@ npx snarkjs powersoftau contribute pot17_0000.ptau pot17_0001.ptau \
     --name="FedVerify prototype contribution" -v -e="<entropy>"
 npx snarkjs powersoftau prepare phase2 pot17_0001.ptau pot17_final.ptau -v
 
-# 3. Circuit-specific Groth16 setup (23.6s for this circuit)
-npx snarkjs groth16 setup main.r1cs pot17_final.ptau main_groth16.zkey
+# 3. Circuit-specific Groth16 setup and a local research contribution
+npx snarkjs groth16 setup main.r1cs pot17_final.ptau main_initial.zkey
+npx snarkjs zkey contribute main_initial.zkey main_groth16.zkey \
+    --name="FedVerify prototype Phase 2 contribution" -e="<fresh entropy>"
 
 # 4. Export the verification key (Python/JS proof verification)
 npx snarkjs zkey export verificationkey main_groth16.zkey verification_key.json

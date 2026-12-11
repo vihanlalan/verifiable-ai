@@ -283,24 +283,28 @@ def build_trace(param_names, shapes, optimizer, batch_bound, grads, sample_k=DEF
         raise ValueError("batch_bound must be a positive integer (the loader's batch size)")
     batch_bound = int(batch_bound)
     commitment = compute_commitment(param_names, shapes, optimizer, batch_bound, grads)
-    steps = sample_steps(commitment, len(grads), sample_k)
+    trace = StepTrace(
+        param_names=list(param_names), shapes=dict(shapes), optimizer=dict(optimizer),
+        batch_bound=batch_bound, grads=grads, commitment=commitment,
+        sampled_steps=sample_steps(commitment, len(grads), sample_k),
+    )
+    trace.proofs = prove_trace_steps(trace, trace.sampled_steps)
+    return trace
 
+
+def prove_trace_steps(trace: StepTrace, steps) -> Dict[Tuple[int, str], TensorSumCheckProof]:
+    """Produce the existing Tensor-SumCheck proofs for the requested steps."""
     prover = TensorSumCheckProver()
     proofs: Dict[Tuple[int, str], TensorSumCheckProof] = {}
     for t in steps:
-        for name in param_names:
-            g = grads[t].get(name)
-            if g is None or g.ndim != 2 or _is_vacuous(g.shape, batch_bound):
+        for name in trace.param_names:
+            g = trace.grads[t].get(name)
+            if g is None or g.ndim != 2 or _is_vacuous(g.shape, trace.batch_bound):
                 continue
             g64 = g.astype(np.float64)
             # (W_before - W_after) / lr == g  with W_after = 0, lr = 1
-            proofs[(t, name)] = prover.prove(g64, np.zeros_like(g64), lr=1.0, claimed_batch_size=batch_bound)
-
-    return StepTrace(
-        param_names=list(param_names), shapes=dict(shapes), optimizer=dict(optimizer),
-        batch_bound=batch_bound, grads=grads, commitment=commitment,
-        sampled_steps=steps, proofs=proofs,
-    )
+            proofs[(t, name)] = prover.prove(g64, np.zeros_like(g64), lr=1.0, claimed_batch_size=trace.batch_bound)
+    return proofs
 
 
 # ----------------------------------------------------------------------
@@ -380,6 +384,7 @@ class TraceReport:
     replay_max_error: Optional[float] = None
     replay_tolerance: Optional[float] = None
     proofs_checked: int = 0
+    rank_matrices_checked: int = 0
     unverified_buffers: List[str] = field(default_factory=list)
     failing_step: Optional[int] = None
     failing_layer: Optional[str] = None
@@ -403,13 +408,20 @@ def verify_step_trace(
     max_batch_size: int,
     expected_lr: Optional[float] = None,
     rank_rtol: float = RANK_RTOL,
+    *,
+    challenge_steps: Optional[Tuple[int, ...]] = None,
+    sample_rank_only: bool = False,
 ) -> TraceReport:
     """Runs all three Tier 1 checks. `max_batch_size` comes from the
     SERVER's configuration -- a client cannot loosen its own bound."""
 
+    rank_checks = 0
+    checked = 0
+
     def fail(reason, **kw):
         return TraceReport(ok=False, reason=reason, num_steps=trace.num_steps,
-                           batch_bound=trace.batch_bound, **kw)
+                           batch_bound=trace.batch_bound, rank_matrices_checked=rank_checks,
+                           proofs_checked=checked, **kw)
 
     if max_batch_size is None or max_batch_size < 1:
         return fail("NO_SERVER_BATCH_BOUND")
@@ -432,10 +444,30 @@ def verify_step_trace(
         if k not in trace.param_names and not np.array_equal(after[k], before.get(k, after[k]))
     )
 
-    # 3a. commitment + Fiat-Shamir sample are recomputed, never trusted
+    # The interactive mode validates every gradient before hashing or replay.
+    # Canonical float32 matters because the commitment hashes float32 bytes.
+    if challenge_steps is not None:
+        if not challenge_steps or any(t < 0 or t >= trace.num_steps for t in challenge_steps):
+            return fail("INVALID_CHALLENGE")
+        if any(not np.all(np.isfinite(v)) for v in after.values()):
+            return fail("NON_FINITE_UPDATE")
+        for t, step in enumerate(trace.grads):
+            if step.keys() != trace.shapes.keys():
+                return fail("GRAD_PARAM_SET_MISMATCH", failing_step=t)
+            for n, g in step.items():
+                if g is None:
+                    continue
+                if g.dtype != np.float32 or tuple(g.shape) != tuple(trace.shapes[n]):
+                    return fail("GRAD_FORMAT_MISMATCH", failing_step=t, failing_layer=n)
+                if not np.all(np.isfinite(g)):
+                    return fail("NON_FINITE_GRADIENT", failing_step=t, failing_layer=n)
+
+    # 3a. Recompute the commitment and check the verifier's chosen steps.
     if compute_commitment(trace.param_names, trace.shapes, trace.optimizer, trace.batch_bound, trace.grads) != trace.commitment:
         return fail("COMMITMENT_MISMATCH")
-    if sample_steps(trace.commitment, trace.num_steps, len(trace.sampled_steps)) != trace.sampled_steps:
+    expected_steps = (list(challenge_steps) if challenge_steps is not None else
+                      sample_steps(trace.commitment, trace.num_steps, len(trace.sampled_steps)))
+    if expected_steps != trace.sampled_steps:
         return fail("SAMPLED_STEPS_MISMATCH")
 
     # 1. per-step rank bound, every step, every weight matrix
@@ -443,16 +475,19 @@ def verify_step_trace(
     ceiling = {n: int(min(trace.shapes[n])) for n in matrices}
     vacuous = [n for n in matrices if _is_vacuous(trace.shapes[n], trace.batch_bound)]
     max_rank = {n: 0 for n in matrices}
-    for t, step in enumerate(trace.grads):
+    rank_steps = challenge_steps if sample_rank_only and challenge_steps is not None else range(trace.num_steps)
+    for t in rank_steps:
+        step = trace.grads[t]
         for n in matrices:
             g = step.get(n)
             if g is None:
                 continue
             if tuple(g.shape) != tuple(trace.shapes[n]):
                 return fail("GRAD_SHAPE_MISMATCH", failing_step=t, failing_layer=n)
-            if not np.all(np.isfinite(g)):
+            if challenge_steps is None and not np.all(np.isfinite(g)):
                 return fail("NON_FINITE_GRADIENT", failing_step=t, failing_layer=n)
             r = relative_rank(g, rank_rtol)
+            rank_checks += 1
             max_rank[n] = max(max_rank[n], r)
             if r > trace.batch_bound:
                 return fail("STEP_RANK_EXCEEDS_BATCH", failing_step=t, failing_layer=n,
@@ -465,6 +500,8 @@ def verify_step_trace(
         delta_scale = float(np.max(np.abs(after[n] - before[n]))) if after[n].size else 0.0
         tol = REPLAY_ATOL + REPLAY_RTOL * delta_scale
         err = float(np.max(np.abs(replayed[n] - after[n]))) if after[n].size else 0.0
+        if challenge_steps is not None and not np.isfinite(err):
+            return fail("NON_FINITE_REPLAY", failing_layer=n)
         if err / tol > (worst / worst_tol if worst_tol else 0.0):
             worst, worst_tol, worst_layer = err, tol, n
         if err > tol:
@@ -473,7 +510,6 @@ def verify_step_trace(
 
     # 3b. Tensor-SumCheck proofs at the sampled steps
     verifier = TensorSumCheckVerifier(rank_rtol=rank_rtol)
-    checked = 0
     for t in trace.sampled_steps:
         for n in matrices:
             g = trace.grads[t].get(n)
@@ -493,7 +529,7 @@ def verify_step_trace(
         ok=True, reason="OK", num_steps=trace.num_steps, batch_bound=trace.batch_bound,
         max_rank_by_layer=max_rank, ceiling_by_layer=ceiling, vacuous_layers=vacuous,
         replay_max_error=worst, replay_tolerance=worst_tol, proofs_checked=checked,
-        unverified_buffers=unverified,
+        rank_matrices_checked=rank_checks, unverified_buffers=unverified,
     )
 
 
